@@ -54,7 +54,9 @@ function frame(map: LeafletMap, station: string, closeUp: boolean, wide: boolean
   const left = wide || mobile ? 0 : (panel?.getBoundingClientRect().right ?? 0);
   const bottom = mobile && !wide ? Math.max(h * 0.28, panel?.offsetTop ?? h) : h;
   const top = mobile ? 65 : 70;
-  const area = bottom - top - (mobile ? 48 : 53);
+  const dock = mobile && wide ? document.querySelector<HTMLElement>(".legend") : null;
+  const footer = dock?.offsetHeight ? h - dock.offsetTop : mobile ? 48 : 53;
+  const area = bottom - top - footer;
   const near = !wide && (closeUp || (mobile && area < 240));
   const [x, y] = near ? points[station] : [758, 1064];
   const scale = near
@@ -291,9 +293,13 @@ export function MetroMap({
   }, [map, theme]);
   useLayoutEffect(() => {
     if (!map) return;
+    // The reset request can arrive before the router has closed the details.
+    // Wait for the overview so we measure the unobstructed map.
+    const resetRequested = previous.current.resetKey !== resetKey;
+    if (resetRequested && !wide) return;
     const openingLine = panelKey.startsWith("/line/") && previous.current.panelKey !== panelKey;
     // Selecting a station, opening a train or dismissing the panel never refits the map.
-    if (!rendered.current || previous.current.resetKey !== resetKey || openingLine)
+    if (!rendered.current || resetRequested || openingLine)
       frame(map, center, closeUp || (!!active && map.getSize().x < 800), wide);
     previous.current = { resetKey, panelKey };
   }, [map, center, panelKey, closeUp, wide, active, resetKey]);

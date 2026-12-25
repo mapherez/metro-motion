@@ -8,7 +8,6 @@ import {
 } from "@heroicons/react/24/outline";
 import { stationById } from "@metro/station-data/stations";
 import { normalizeText } from "@metro/shared-utils";
-import { useSnapshotStore } from "../state";
 import { LINE_LABEL } from "../format";
 import { color, lines, nameOf } from "../network";
 import type { Dashboard } from "../shell-context";
@@ -22,7 +21,6 @@ type Props = Pick<Dashboard, "select" | "goLine" | "favourites"> & {
   setOpen: (v: boolean) => void;
 };
 export function Search({ open, setOpen, select, goLine, recent, favourites, toggle, home }: Props) {
-  const { paused, togglePaused, theme, toggleTheme, reducedMotion } = useSnapshotStore();
   const [compact, setCompact] = useState(false);
   const [query, setQuery] = useState(""),
     [only, setOnly] = useState(false),
@@ -279,16 +277,6 @@ export function Search({ open, setOpen, select, goLine, recent, favourites, togg
                         {LINE_LABEL[l]}
                       </button>
                     ))}
-                  </div>
-                  <div className="quick-settings">
-                    {!reducedMotion && (
-                      <button onClick={togglePaused}>
-                        {paused ? "Retomar comboios" : "Pausar comboios"}
-                      </button>
-                    )}
-                    <button onClick={toggleTheme}>
-                      {theme === "dark" ? "Modo claro" : "Modo escuro"}
-                    </button>
                   </div>
                   {!favs.length && !history.length && (
                     <>
