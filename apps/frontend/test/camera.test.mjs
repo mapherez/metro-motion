@@ -35,8 +35,22 @@ void test("a tracked train is centered between the search bar and the sheet", ()
   const [x, y] = points.AM;
   for (const zoom of [14.35, 16]) {
     const tile = 256 * 2 ** (zoom - 12);
-    const [cx, cy] = trainCenter(x, y, zoom, 844, (56 + 320) / 2);
+    const [cx, cy] = trainCenter(x, y, zoom, { left: 0, top: 56, bottom: 844 - 320 });
     assert.ok(Math.abs((origin[0] + x / 1000) * tile - cx) < 0.001);
     assert.ok(Math.abs((origin[1] + y / 1000) * tile - cy + 844 / 2 - 188) < 0.001);
+  }
+});
+
+void test("desktop tracking centers the train in the space beside the panel", () => {
+  const [x, y] = points.AM;
+  for (const [width, left, zoom] of [
+    [800, 360, 14.35],
+    [1440, 452, 16],
+  ]) {
+    const tile = 256 * 2 ** (zoom - 12);
+    const [cx, cy] = trainCenter(x, y, zoom, { left, top: 0, bottom: 0 });
+    const screenX = (origin[0] + x / 1000) * tile - cx + width / 2;
+    assert.ok(Math.abs(screenX - (left + width) / 2) < 0.001);
+    assert.ok(Math.abs((origin[1] + y / 1000) * tile - cy) < 0.001);
   }
 });

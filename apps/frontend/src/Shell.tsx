@@ -182,7 +182,7 @@ export function Shell() {
         dismiss={dismiss}
         active={active}
         journey={journey}
-        tracked={!desktop && train?.retiringAt === undefined ? train : undefined}
+        tracked={train?.retiringAt === undefined ? train : undefined}
         followRequest={followRequest}
         select={select}
         follow={follow}

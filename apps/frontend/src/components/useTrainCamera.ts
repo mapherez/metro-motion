@@ -23,21 +23,28 @@ export function useTrainCamera(
     const main = map.getContainer().closest("main")!;
     const panel = main.querySelector<HTMLElement>("#panel")!;
     const header = main.querySelector<HTMLElement>(".head")!;
-    let anchor = 0;
+    let insets = { left: 0, top: 0, bottom: 0 };
     const measure = () => {
-      const top = header.offsetTop + header.offsetHeight;
       // Keep the previous framing while search or an expanded sheet covers the map.
-      if (panel.offsetTop > top + 80) anchor = (top + panel.offsetTop) / 2;
+      if (!panel.offsetHeight) return;
+      if (main.clientWidth >= 800) {
+        insets = { left: panel.getBoundingClientRect().right, top: 0, bottom: 0 };
+        return;
+      }
+      const top = header.offsetTop + header.offsetHeight;
+      if (panel.offsetTop > top + 80)
+        insets = { left: 0, top, bottom: main.clientHeight - panel.offsetTop };
     };
     measure();
     const observer = new ResizeObserver(measure);
+    observer.observe(main);
     observer.observe(panel);
     observer.observe(header);
 
     const center = (vehicle: Train, zoom: number, at?: number) => {
       const sample = renderedMotion(vehicle, at);
       const { x, y } = rail(vehicle.line)(sample.position);
-      return map.unproject(trainCenter(x, y, zoom, map.getSize().y, anchor), zoom);
+      return map.unproject(trainCenter(x, y, zoom, insets), zoom);
     };
     const zoom = Math.max(map.getZoom(), 14.35);
     const target = center(current.current, zoom);
@@ -51,7 +58,7 @@ export function useTrainCamera(
     } else map.setView(target, zoom, { animate: false });
 
     const unsubscribe = subscribeMotion((at) => {
-      if (flying || !current.current || !anchor) return;
+      if (flying || !current.current) return;
       const next = center(current.current, map.getZoom(), at);
       // Avoid firing Leaflet move events until the marker has moved a pixel.
       if (map.project(next).distanceTo(map.project(map.getCenter())) >= 1)

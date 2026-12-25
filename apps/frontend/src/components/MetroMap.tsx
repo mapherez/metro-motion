@@ -298,7 +298,7 @@ export function MetroMap({
     const resetRequested = previous.current.resetKey !== resetKey;
     if (resetRequested && !wide) return;
     const openingLine = panelKey.startsWith("/line/") && previous.current.panelKey !== panelKey;
-    // Selecting a station, opening a train or dismissing the panel never refits the map.
+    // Station selection and dismissal keep the current view. useTrainCamera handles trains.
     if (!rendered.current || resetRequested || openingLine)
       frame(map, center, closeUp || (!!active && map.getSize().x < 800), wide);
     previous.current = { resetKey, panelKey };

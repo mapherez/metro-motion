@@ -12,9 +12,12 @@ export function trainCenter(
   x: number,
   y: number,
   zoom: number,
-  height: number,
-  anchor: number,
+  { left, top, bottom }: { left: number; top: number; bottom: number },
 ): [number, number] {
   const tile = 256 * 2 ** (zoom - 12);
-  return [(origin[0] + x / 1000) * tile, (origin[1] + y / 1000) * tile + height / 2 - anchor];
+  // Offset Leaflet's center so the train sits halfway across the unobstructed map.
+  return [
+    (origin[0] + x / 1000) * tile - left / 2,
+    (origin[1] + y / 1000) * tile + (bottom - top) / 2,
+  ];
 }
