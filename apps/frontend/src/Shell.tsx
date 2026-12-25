@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Outlet, useLocation, useMatch, useNavigate } from "react-router-dom";
 import { BellIcon, ExclamationTriangleIcon, MoonIcon, SunIcon } from "@heroicons/react/24/outline";
 import { stationById } from "@metro/station-data/stations";
-import { lineOrder } from "@metro/station-data";
 import type { LineName, Train } from "@metro/shared-types";
 import { saved, persist, useSnapshotStore } from "./state";
 import type { Dashboard } from "./shell-context";
@@ -11,6 +10,7 @@ import { board, color, lines, network, time, trainPath } from "./network";
 import { Search } from "./components/Search";
 import { MetroMap } from "./components/MetroMap";
 import { useBulletins } from "./components/Notices";
+import { useSheet } from "./useSheet";
 import { Scenery } from "./components/Scenery";
 
 const valid = (id?: string | null): id is string =>
@@ -36,7 +36,7 @@ export function Shell() {
     return () => media.removeEventListener("change", change);
   }, []);
   const [last, setLast] = useState(() => read("metro-station")[0] ?? favourites[0] ?? "AM");
-  const [wide, setWide] = useState(false),
+  const [homeVersion, setHomeVersion] = useState(0),
     [expanded, setExpanded] = useState(false),
     [search, setSearch] = useState(false);
   const navigate = useNavigate(),
@@ -53,18 +53,17 @@ export function Shell() {
   const requested =
     detail ?? params.get("station")?.toUpperCase() ?? params.get("at")?.toUpperCase();
   const station = valid(requested) ? requested : last;
+  const wide = location.pathname === "/" && !valid(requested);
   const focus =
     train?.to ??
-    (active && !stationById[station].lines.includes(active)
-      ? lineOrder[active][Math.floor(lineOrder[active].length / 2)]
-      : station);
+    (valid(requested) && (!active || stationById[requested].lines.includes(active))
+      ? requested
+      : undefined);
   const screen = location.pathname.split("/")[1] || "home";
   const panel = useRef<HTMLElement>(null),
     content = useRef<HTMLDivElement>(null);
-  const start = useRef(0);
   const reset = () => {
     setExpanded(false);
-    setWide(false);
     setSearch(false);
   };
   const go = (url: string) => {
@@ -72,6 +71,21 @@ export function Shell() {
     if (url !== location.pathname + location.search)
       void navigate(url, { state: { from: location.pathname + location.search } });
   };
+  // Dismissing a sheet keeps the user's camera. The M and Rede always refit it.
+  const overview = (refit = true) => {
+    reset();
+    if (refit) setHomeVersion((v) => v + 1);
+    if (!wide) void navigate("/", { replace: true, state: { keepCamera: !refit } });
+  };
+  const dismiss = () => overview(false);
+  const toggleSheet = useSheet(
+    panel,
+    expanded,
+    setExpanded,
+    dismiss,
+    !desktop && !wide && !search,
+    location.key,
+  );
   const select = (id: string) => {
     const list = [id, ...recent.filter((s) => s !== id)].slice(0, 6);
     persist("metro-recent", list.join(","));
@@ -81,15 +95,16 @@ export function Shell() {
     go("/?station=" + id);
   };
   const follow = (t: Train) => go(trainPath(t));
-  const goLine = (id: LineName, direction = 1, at = station) => {
+  const goLine = (id: LineName, direction = 1, at?: string) => {
     const query = new URLSearchParams();
-    if (lineOrder[id].includes(at)) query.set("at", at);
+    if (valid(at) && stationById[at].lines.includes(id)) query.set("at", at);
     if (direction < 0) query.set("reverse", "1");
     go("/line/" + id + (query.size ? "?" + query : ""));
   };
   const back = () => {
-    if (location.state?.from) void navigate(-1);
-    else go("/?station=" + last);
+    if (line) overview();
+    else if (location.state?.from) void navigate(-1);
+    else overview();
   };
   const toggleFavourite = (id = station) => {
     const next = favourites.includes(id) ? favourites.filter((s) => s !== id) : [...favourites, id];
@@ -106,7 +121,8 @@ export function Shell() {
     toggleFavourite,
     back,
     go,
-    goLine,
+    goLine: (id, direction, at) =>
+      goLine(id, direction, at ?? (valid(requested) ? requested : undefined)),
   };
   const urgent = lines.some((l) => net[l].issue);
   const connection = loading
@@ -119,8 +135,9 @@ export function Shell() {
   useLayoutEffect(() => {
     reset();
     content.current?.scrollTo(0, 0);
-    if (document.activeElement === document.body) panel.current?.focus({ preventScroll: true });
-  }, [location.pathname, station]);
+    if (!wide && document.activeElement === document.body)
+      panel.current?.focus({ preventScroll: true });
+  }, [location.pathname, station, wide]);
   useLayoutEffect(() => {
     const el = panel.current!;
     const update = () =>
@@ -134,9 +151,8 @@ export function Shell() {
     function handle(e: KeyboardEvent) {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       if (search) setSearch(false);
-      else if (wide) setWide(false);
-      else if (expanded) setExpanded(false);
-      else if (screen !== "home") back();
+      else if (expanded) toggleSheet();
+      else if (!wide) back();
     }
     window.addEventListener("keydown", handle);
     return () => window.removeEventListener("keydown", handle);
@@ -151,12 +167,16 @@ export function Shell() {
         search ? "searching" : "",
       ].join(" ")}
     >
-      <a className="skip" href="#panel">
-        Saltar para o painel
+      <a className="skip" href={wide ? "#search" : "#panel"}>
+        {wide ? "Pesquisar" : "Saltar para o painel"}
       </a>
       <MetroMap
         net={net}
         station={focus}
+        panelKey={location.pathname}
+        resetKey={homeVersion}
+        keepCamera={wide && !!location.state?.keepCamera}
+        dismiss={dismiss}
         active={active}
         journey={journey}
         select={select}
@@ -164,10 +184,6 @@ export function Shell() {
         goLine={goLine}
         closeUp={!!detail}
         wide={wide}
-        toggle={() => {
-          setWide(!wide);
-          setExpanded(false);
-        }}
         info={() => go("/about")}
       />
       <nav className="legend" aria-label="Linhas">
@@ -210,7 +226,7 @@ export function Shell() {
             recent={recent}
             favourites={favourites}
             toggle={toggleFavourite}
-            home={() => go("/?station=" + last)}
+            home={() => overview()}
           />
           <button
             className={"bell" + (urgent ? " alert" : "")}
@@ -225,27 +241,13 @@ export function Shell() {
             className="handle"
             aria-label={expanded ? "Recolher painel" : "Expandir painel"}
             aria-expanded={expanded}
-            onPointerDown={(e) => {
-              start.current = e.clientY;
-              e.currentTarget.setPointerCapture(e.pointerId);
-            }}
-            onPointerUp={(e) => {
-              const dy = e.clientY - start.current;
-              if (Math.abs(dy) > 18) {
-                if (dy > 0 && !expanded) setWide(true);
-                else setExpanded(dy < 0);
-              }
-            }}
-            onClick={(e) => {
-              if (e.detail === 0 || Math.abs(e.clientY - start.current) <= 18)
-                setExpanded(!expanded);
-            }}
+            onClick={toggleSheet}
           />
-          {desktop && screen !== "about" && notice !== "sources" && (
+          {!wide && desktop && screen !== "about" && notice !== "sources" && (
             <Scenery alameda={(!!detail || screen === "home") && station === "AM"} />
           )}
           <div className="content" ref={content}>
-            <Outlet context={state} />
+            {!wide && <Outlet context={state} />}
           </div>
         </section>
       </aside>

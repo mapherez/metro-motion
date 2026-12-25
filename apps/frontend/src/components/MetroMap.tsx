@@ -3,7 +3,6 @@ import { createPortal } from "react-dom";
 import { map as leafletMap, point, type Map as LeafletMap } from "leaflet";
 import "leaflet/dist/leaflet.css";
 import {
-  ArrowsPointingInIcon,
   ArrowsPointingOutIcon,
   InformationCircleIcon,
   MinusIcon,
@@ -14,7 +13,7 @@ import { PauseIcon, PlayIcon } from "@heroicons/react/20/solid";
 import { stationById } from "@metro/station-data/stations";
 import { lineOrder } from "@metro/station-data";
 import type { LineName, Train } from "@metro/shared-types";
-import { geometry, points, major, origin, rail, type Point } from "../diagram";
+import { geometry, points, major, origin, rail } from "../diagram";
 import { lines, nameOf, color, type Network } from "../network";
 import { LINE_LABEL } from "../format";
 import { useSnapshotStore } from "../state";
@@ -24,7 +23,10 @@ import { MapTrains } from "./MapTrains";
 type Props = {
   net: Network;
   active?: LineName;
-  station: string;
+  station?: string;
+  resetKey: number;
+  keepCamera: boolean;
+  dismiss: () => void;
   journey?: string;
   closeUp: boolean;
   select: (id: string) => void;
@@ -32,7 +34,7 @@ type Props = {
   goLine: (l: LineName) => void;
   info: () => void;
   wide: boolean;
-  toggle: () => void;
+  panelKey: string;
 };
 type View = { scale: number; x: number; y: number; mobile: boolean };
 const base = point(origin[0] * 256, origin[1] * 256);
@@ -40,9 +42,9 @@ const pixels = (zoom: number) => 0.256 * 2 ** (zoom - 12);
 function frame(map: LeafletMap, station: string, closeUp: boolean, wide: boolean) {
   const { x: w, y: h } = map.getSize(),
     mobile = w < 800;
-  const panel = document.querySelector<HTMLElement>("#panel")?.getBoundingClientRect();
-  const left = wide || mobile ? 0 : (panel?.right ?? 0);
-  const bottom = mobile && !wide ? Math.max(h * 0.28, panel?.top ?? h) : h;
+  const panel = document.querySelector<HTMLElement>("#panel");
+  const left = wide || mobile ? 0 : (panel?.getBoundingClientRect().right ?? 0);
+  const bottom = mobile && !wide ? Math.max(h * 0.28, panel?.offsetTop ?? h) : h;
   const top = mobile ? 65 : 70;
   const area = bottom - top - (mobile ? 48 : 53);
   const near = !wide && (closeUp || (mobile && area < 240));
@@ -77,10 +79,10 @@ const short: Record<string, string> = {
   SS: "S. Sebastião",
   SP: "S. Apolónia",
 };
-function labelLayout(station: string, k: number, mobile: boolean, active?: LineName) {
+function labelLayout(station: string | undefined, k: number, mobile: boolean, active?: LineName) {
   const used: { x: number; y: number; w: number; h: number }[] = [];
   const order = new Set([
-    station,
+    ...(station ? [station] : []),
     ...major,
     ...(active ? lineOrder[active] : []),
     "AE",
@@ -166,13 +168,16 @@ export function MetroMap({
   net,
   active,
   station,
+  resetKey,
+  keepCamera,
+  dismiss,
   journey,
   select,
   follow,
   goLine,
   info,
   wide,
-  toggle,
+  panelKey,
   closeUp,
 }: Props) {
   const node = useRef<HTMLDivElement>(null);
@@ -180,7 +185,22 @@ export function MetroMap({
   const [view, setView] = useState<View>();
   const [failed, setFailed] = useState(false);
   const { theme, paused, togglePaused, reducedMotion } = useSnapshotStore();
-  const focus = station in points ? station : "AM";
+  const focus =
+    station && Object.prototype.hasOwnProperty.call(points, station) ? station : undefined;
+  const center =
+    focus ?? (active ? lineOrder[active][Math.floor(lineOrder[active].length / 2)] : "AM");
+  const network = useRef<SVGSVGElement>(null);
+  const rendered = useRef<View>();
+  const onEmpty = useRef(dismiss);
+  const dragged = useRef(false);
+  const previousReset = useRef(resetKey);
+  useLayoutEffect(() => {
+    onEmpty.current = dismiss;
+  });
+  useLayoutEffect(() => {
+    rendered.current = view;
+    if (network.current) network.current.style.transform = "";
+  }, [view]);
   useLayoutEffect(() => {
     const instance = leafletMap(node.current!, {
       zoomControl: false,
@@ -199,7 +219,27 @@ export function MetroMap({
         o = base.multiplyBy(2 ** (z - 12)).subtract(instance.getPixelOrigin());
       setView({ x: o.x, y: o.y, scale: pixels(z), mobile: instance.getSize().x < 800 });
     };
+    // Leaflet emits zoom on every pinch frame, before zoomend. Move the entire
+    // SVG in layer coordinates without recalculating text placement mid-pinch.
+    const projectOverlay = () => {
+      const v = rendered.current,
+        svg = network.current;
+      if (!v || !svg) return;
+      const zoom = instance.getZoom();
+      const p = base.multiplyBy(2 ** (zoom - 12)).subtract(instance.getPixelOrigin());
+      svg.style.transform = `translate3d(${p.x - v.x}px, ${p.y - v.y}px, 0) scale(${pixels(zoom) / v.scale})`;
+    };
+    instance.on("zoom", projectOverlay);
     instance.on("viewreset zoomend", update);
+    instance.on("click", (event) => {
+      const target = event.originalEvent.target;
+      if (target instanceof Element && !target.closest(".network, .leaflet-control"))
+        onEmpty.current();
+    });
+    // A React portal handles the click before Leaflet can discard it after a pan.
+    instance.on("dragstart", () => {
+      dragged.current = true;
+    });
     instance.on("dragend", () =>
       instance.panInsideBounds(
         [
@@ -211,6 +251,7 @@ export function MetroMap({
     );
     setMap(instance);
     return () => {
+      instance.off("zoom", projectOverlay);
       instance.off("viewreset zoomend", update);
       instance.remove();
     };
@@ -233,30 +274,32 @@ export function MetroMap({
   }, [map, theme]);
   useLayoutEffect(() => {
     if (!map) return;
-    const update = () => {
+    const refit = () => {
       map.invalidateSize({ pan: false });
-      frame(map, focus, closeUp || (!!active && map.getSize().x < 800), wide);
+      frame(map, center, closeUp || (!!active && map.getSize().x < 800), wide);
     };
-    const observer = new ResizeObserver(() => {
-      if (panel?.getBoundingClientRect().height || wide) update();
+    if (!keepCamera || previousReset.current !== resetKey || !rendered.current) refit();
+    previousReset.current = resetKey;
+    // A sheet animation is not a map resize. Do not steal a pan or pinch.
+    let width = node.current!.clientWidth,
+      height = node.current!.clientHeight;
+    const observer = new ResizeObserver(([entry]) => {
+      const rect = entry.contentRect;
+      if (Math.round(rect.width) === width && Math.round(rect.height) === height) return;
+      width = Math.round(rect.width);
+      height = Math.round(rect.height);
+      refit();
     });
     observer.observe(node.current!);
-    const panel = document.querySelector("#panel");
-    if (panel) observer.observe(panel);
-    update();
     return () => observer.disconnect();
-  }, [map, focus, closeUp, wide, active]);
+  }, [map, center, panelKey, closeUp, wide, active, keepCamera, resetKey]);
   const k = view?.scale ?? 1,
     mobile = view?.mobile ?? false;
   const labels = useMemo(() => labelLayout(focus, k, mobile, active), [focus, k, mobile, active]);
   const size = (mobile ? (k < 0.38 ? 15.5 : 24) : Math.min(29, Math.max(19, k * 40))) / k;
   const trains = lines.flatMap((l) => net[l].trains);
   const controls = [
-    [
-      wide ? "Mostrar painel" : "Só mapa",
-      wide ? ArrowsPointingInIcon : ArrowsPointingOutIcon,
-      toggle,
-    ],
+    ...(!wide ? [["Só mapa", ArrowsPointingOutIcon, dismiss] as const] : []),
     ...(!reducedMotion
       ? [
           [
@@ -268,7 +311,11 @@ export function MetroMap({
       : []),
     ["Ampliar", PlusIcon, () => map?.zoomIn()],
     ["Reduzir", MinusIcon, () => map?.zoomOut()],
-    ["Repor mapa", ViewfinderCircleIcon, () => map && frame(map, focus, closeUp, wide)],
+    [
+      "Repor mapa",
+      ViewfinderCircleIcon,
+      () => map && frame(map, center, closeUp || (!!active && map.getSize().x < 800), wide),
+    ],
   ] as const;
   return (
     <>
@@ -277,7 +324,14 @@ export function MetroMap({
         view &&
         createPortal(
           <svg
+            ref={network}
             className="network"
+            onPointerDownCapture={(e) => {
+              dragged.current = !e.isPrimary;
+            }}
+            onClickCapture={(e) => {
+              if (e.detail && dragged.current) e.stopPropagation();
+            }}
             style={{ left: view.x, top: view.y }}
             width={1600 * k}
             height={1800 * k}

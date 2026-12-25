@@ -101,13 +101,25 @@ void test(
       for (const reader of readers) await reader.cancel().catch(() => {});
       await app.close();
     });
+    // HTTP chunks can split a single SSE event, including inside a UTF-8 character.
+    const readSnapshot = async (reader) => {
+      const decoder = new TextDecoder();
+      let frame = "";
+      while (!frame.endsWith("\n\n")) {
+        const { value, done } = await reader.read();
+        assert.equal(done, false, "stream ended before a complete event");
+        frame += decoder.decode(value, { stream: true });
+      }
+      assert.match(frame, /^data: /);
+      return JSON.parse(frame.slice(6));
+    };
     const connect = async () => {
       const response = await fetch(`${address}/api/stream`);
       assert.equal(response.status, 200);
       assert.match(response.headers.get("content-type"), /text\/event-stream/);
       const reader = response.body.getReader();
       readers.push(reader);
-      assert.match(new TextDecoder().decode((await reader.read()).value), /data:/);
+      assert.equal((await readSnapshot(reader)).t, snapshot.t);
       return reader;
     };
     const first = await connect();
@@ -115,14 +127,10 @@ void test(
     assert.equal(redis.shared.clients.size, 2, "one command connection plus one shared subscriber");
     const updated = { ...snapshot, t: snapshot.t + 1 };
     await redis.publish(config.redis.channel, JSON.stringify(updated));
-    for (const reader of [first, second])
-      assert.match(
-        new TextDecoder().decode((await reader.read()).value),
-        new RegExp(`"t":${updated.t}`),
-      );
+    for (const reader of [first, second]) assert.equal((await readSnapshot(reader)).t, updated.t);
     await first.cancel();
     await redis.publish(config.redis.channel, JSON.stringify(snapshot));
-    assert.match(new TextDecoder().decode((await second.read()).value), /data:/);
+    assert.equal((await readSnapshot(second)).t, snapshot.t);
     redis.outage();
     await second.read().catch(() => {});
     assert.equal((await fetch(`${address}/api/stream`)).status, 503);

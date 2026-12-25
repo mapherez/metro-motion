@@ -73,9 +73,9 @@ builds this JSON lives inside frontend/web and format-policy.json selects its pa
 
 ## Interface e fontes de circulação
 
-A aplicação abre o mapa e as chegadas em simultâneo. A primeira estação sugerida é a Alameda. A pesquisa aceita a tecla `/` e nomes sem acentos. As favoritas, o último ponto de partida, o tema e os minutos até ao cais ficam no dispositivo. As ligações `/?station=AM`, `/station/AM`, `/line/verde?reverse=1` e `/train/:id` abrem a estação, a ficha completa, o sentido inverso e uma viagem específica.
+A aplicação abre em modo de mapa completo, sem seleção. O logótipo e «Rede» repõem o enquadramento inicial. Um toque no fundo ou um arrasto para fechar o painel mantém o enquadramento atual. O gesto de zoom transforma a camada da rede a cada atualização do Leaflet e a posição das etiquetas é recalculada no fim. A pesquisa aceita a tecla `/` e nomes sem acentos. As favoritas, as recentes e o tema ficam no dispositivo. As ligações `/?station=AM`, `/station/AM`, `/line/verde?reverse=1` e `/train/:id` abrem a estação, a ficha completa, o sentido inverso e uma viagem específica.
 
-O componente `TrainGlyph` serve o mapa e a lista de cada linha. A largura determina a altura pelo mesmo viewBox de 30 × 18. O elemento exterior define o alvo de toque e a rotação. A posição é uma estimativa derivada dos tempos de espera. A animação usa o mesmo relógio em ambas as vistas.
+O componente `TrainGlyph` serve o mapa e a lista de cada linha. A largura determina a altura pelo mesmo viewBox de 32 × 16. O elemento exterior define o alvo de toque e a rotação. A posição é uma estimativa derivada dos tempos de espera. A animação usa o mesmo relógio em ambas as vistas.
 
 - O estado do operador é consultado a cada minuto durante o serviço. Expira ao fim de 120 segundos. As previsões expiram após 30 segundos. A retoma requer novas observações para reexibir comboios. A chave Redis com sufixo `:operator` preserva o histórico recente de interrupção e retoma durante 30 minutos, sem prolongar a validade do estado.
 - O cliente usa `/api/stream?catalog=changes`. A primeira mensagem em cada ligação e as alterações do catálogo incluem as estações. As restantes reutilizam o catálogo da própria ligação. O contrato completo de `/api/stream` mantém-se.

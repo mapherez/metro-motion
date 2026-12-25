@@ -104,7 +104,7 @@ export function TrainView() {
           <i className="bar" />
           Linha {LINE_LABEL[train.line]}
         </button>
-        <button aria-label="Deixar de seguir" onClick={() => go("/?station=" + station)}>
+        <button aria-label="Deixar de seguir" onClick={() => go("/")}>
           <XMarkIcon className="ic" />
         </button>
       </div>

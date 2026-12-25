@@ -153,6 +153,7 @@ strong {
   color: var(--text);
 }
 .leaflet-pane > .network {
+  transform-origin: 0 0;
   position: absolute;
   overflow: visible;
   pointer-events: none;
@@ -252,9 +253,7 @@ strong {
   left: calc(var(--pane) + var(--edge)*2);
   padding: 0 5px;
 }
-.wide .legend {
-  left: var(--edge);
-}
+
 .legend button {
   gap: 9px;
   height: 42px;
@@ -362,7 +361,10 @@ strong {
   backdrop-filter: blur(14px);
   box-shadow: 0 7px 26px rgb(0 5 10 / 0.14);
 }
-.wide .surface,
+.wide #panel,
+.wide .legend,
+.wide .clock,
+.wide .map-tools,
 .searching #panel,
 .handle {
   display: none;
@@ -406,13 +408,14 @@ strong {
   display: block;
   margin-left: 9px;
   overflow: hidden;
-  max-width: 180px;
+  max-width: 6.8em;
   transition:
-    opacity 140ms ease,
-    max-width 0.26s cubic-bezier(0.2, 0.8, 0.2, 1),
-    margin-left 0.26s;
+    opacity 210ms ease 70ms,
+    max-width 340ms cubic-bezier(0.22, 0.72, 0.24, 1),
+    margin-left 340ms ease;
 }
 .searching .brand span {
+  transition-delay: 0ms;
   opacity: 0;
   max-width: 0;
   margin-left: 0;
@@ -503,7 +506,62 @@ strong {
   width: 100%;
   height: 100%;
 }
+@keyframes present-panel {
+  from {
+    transform: translateY(38px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+@keyframes reveal-search {
+  from {
+    opacity: 0;
+    transform: translateY(-9px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.search-close {
+  width: 0;
+  overflow: hidden;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    width 270ms ease,
+    opacity 140ms ease,
+    visibility 0s 250ms;
+}
+.searching .search-close {
+  visibility: visible;
+  opacity: 1;
+  width: 28px;
+  transition-delay: 0s, 100ms, 0s;
+}
+.quick-settings {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--rule);
+  margin-top: 12px;
+  padding: 8px 0;
+}
+.quick-settings button {
+  font-size: 13px;
+  color: var(--sub);
+  min-height: 36px;
+}
+.wide .attribution {
+  right: var(--edge);
+}
 #matches {
+  animation: reveal-search 280ms 55ms cubic-bezier(0.2, 0.72, 0.26, 1) both;
   border-top: 1px solid var(--rule);
   padding: 0 var(--inset) 20px;
 }
@@ -514,7 +572,7 @@ strong {
   }
   .searching .surface {
     display: grid;
-    grid-template-columns: auto auto 1fr 35px 48px;
+    grid-template-columns: auto auto 1fr auto 48px;
     grid-template-rows: 66px minmax(0, 1fr);
     align-items: center;
   }
@@ -1073,6 +1131,7 @@ h2 {
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;
+    animation: none !important;
   }
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
@@ -1169,10 +1228,6 @@ h2 {
   #panel {
     z-index: 2;
   }
-  .head {
-    display: flex;
-    position: absolute;
-  }
   .head,
   #panel,
   #matches {
@@ -1183,24 +1238,33 @@ h2 {
     top: var(--top);
     left: var(--edge);
     right: var(--edge);
-    gap: 8px;
+    gap: var(--bell-gap, 8px);
     min-height: 44px;
     padding: 0;
   }
   #panel,
   #matches,
-  .searchbox,
+  .searchbox::before,
   .bell {
     background: var(--bg);
     -webkit-backdrop-filter: blur(14px);
     backdrop-filter: blur(14px);
     border: 1px solid var(--outline);
   }
+  /* Keep the results anchored to the entire header. A filter directly
+     on the search field would constrain and double-filter the list. */
+  .searchbox::before {
+    content: "";
+    position: absolute;
+    inset: 0 calc(44px + var(--bell-gap, 8px)) 0 0;
+    border-radius: 27px;
+    border-color: #aab4c45c;
+    pointer-events: none;
+    z-index: -1;
+  }
   .searchbox {
     height: 44px;
     padding: 0 clamp(10px, 3.3vw, 15px);
-    border-radius: 27px;
-    border-color: #aab4c45c;
   }
   .bell {
     width: 44px;
@@ -1231,10 +1295,15 @@ h2 {
     width: 17px;
     height: 17px;
   }
+  /* Prevent focus zoom in iOS without disabling the user's own zoom. */
   #search {
-    font-size: clamp(13px, 3.48vw, 15px);
+    font-size: 16px;
   }
-  .searching #search {
+  #search::placeholder {
+    font-size: clamp(13px, 3.48vw, 15px);
+    transition: font-size 280ms ease;
+  }
+  .searching #search::placeholder {
     font-size: 16px;
   }
 
@@ -1243,10 +1312,7 @@ h2 {
   .clock {
     display: none;
   }
-  .wide .clock {
-    display: flex;
-    top: calc(var(--top) + 52px);
-  }
+
   #panel {
     position: absolute;
     bottom: 0;
@@ -1260,22 +1326,39 @@ h2 {
     padding-bottom: env(safe-area-inset-bottom, 0px);
     box-shadow: 0 7px 26px rgb(0 5 10 / 0.14);
   }
-  .wide #panel {
-    display: none;
+  .app:not(.wide):not(.searching) #panel {
+    animation: present-panel 285ms cubic-bezier(0.21, 0.76, 0.24, 1);
+  }
+  #panel[data-dragging] {
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .app:has(#panel[data-dragging]) :is(.map-tools, .attribution, .status) {
+    visibility: hidden;
+  }
+  .handle,
+  .title,
+  .line-head,
+  .direction {
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .handle:active:before {
+    opacity: 1;
   }
   #matches {
     position: absolute;
     top: 52px;
     left: 0;
     right: 0;
-    max-height: calc(100dvh - var(--top) - 66px);
+    max-height: calc(var(--visible-height, 100dvh) - var(--top) - 66px);
     border-radius: 20px;
     padding-top: 3px;
   }
   .handle {
     display: flex;
     flex: none;
-    min-height: 25px;
+    min-height: 30px;
     width: 100%;
     touch-action: none;
     cursor: ns-resize;
@@ -1451,7 +1534,7 @@ h2 {
     line-height: 1;
   }
   .expanded #panel {
-    height: calc(100% - var(--top) - 61px);
+    height: calc(100% - var(--top) - 53px);
     max-height: none;
   }
   .expanded .attribution,
@@ -1461,10 +1544,7 @@ h2 {
   .searching .status {
     visibility: hidden;
   }
-  .wide .map-tools {
-    flex-direction: column;
-    bottom: 30px;
-  }
+
   .wide .attribution,
   .searching .attribution {
     bottom: 30px;
@@ -1475,7 +1555,7 @@ h2 {
 }
 @media (max-width: 374px) {
   .head {
-    gap: 5px;
+    --bell-gap: 5px;
   }
   .searchbox {
     padding: 0 9px;
@@ -1491,7 +1571,7 @@ h2 {
   .brand {
     font-size: 13px;
   }
-  #search {
+  #search::placeholder {
     font-size: 12px;
   }
   .line-links {
@@ -1528,7 +1608,6 @@ h2 {
   .status {
     display: none;
   }
-  .wide .map-tools,
   .wide .attribution {
     display: flex;
   }

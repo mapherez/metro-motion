@@ -8,6 +8,7 @@ import {
 } from "@heroicons/react/24/outline";
 import { stationById } from "@metro/station-data/stations";
 import { normalizeText } from "@metro/shared-utils";
+import { useSnapshotStore } from "../state";
 import { LINE_LABEL } from "../format";
 import { color, lines, nameOf } from "../network";
 import type { Dashboard } from "../shell-context";
@@ -21,10 +22,11 @@ type Props = Pick<Dashboard, "select" | "goLine" | "favourites"> & {
   setOpen: (v: boolean) => void;
 };
 export function Search({ open, setOpen, select, goLine, recent, favourites, toggle, home }: Props) {
+  const { paused, togglePaused, theme, toggleTheme, reducedMotion } = useSnapshotStore();
   const [compact, setCompact] = useState(false);
   const [query, setQuery] = useState(""),
     [only, setOnly] = useState(false),
-    [hit, setHit] = useState(0);
+    [hit, setHit] = useState(-1);
   const input = useRef<HTMLInputElement>(null),
     box = useRef<HTMLDivElement>(null);
   const term = normalizeText(query),
@@ -58,16 +60,29 @@ export function Search({ open, setOpen, select, goLine, recent, favourites, togg
   };
   useEffect(() => {
     if (!open) {
+      input.current?.blur();
       setQuery("");
       setOnly(false);
-      setHit(0);
+      setHit(-1);
       return;
     }
     const outside = (e: PointerEvent) => {
       if (!box.current?.contains(e.target as Node)) setOpen(false);
     };
+    // On iOS the keyboard resizes the visual viewport, not the layout viewport.
+    const viewport = window.visualViewport;
+    const field = box.current!;
+    const sizeResults = () => {
+      if (viewport) field.style.setProperty("--visible-height", viewport.height + "px");
+    };
+    sizeResults();
+    viewport?.addEventListener("resize", sizeResults);
     document.addEventListener("pointerdown", outside);
-    return () => document.removeEventListener("pointerdown", outside);
+    return () => {
+      viewport?.removeEventListener("resize", sizeResults);
+      document.removeEventListener("pointerdown", outside);
+      field.style.removeProperty("--visible-height");
+    };
   }, [open, setOpen]);
   useEffect(() => {
     const shortcut = (e: KeyboardEvent) => {
@@ -86,7 +101,9 @@ export function Search({ open, setOpen, select, goLine, recent, favourites, togg
     return () => document.removeEventListener("keydown", shortcut);
   }, []);
   useEffect(() => {
-    if (open) document.getElementById("match-" + hit)?.scrollIntoView({ block: "nearest" });
+    if (open && hit >= 0)
+      document.getElementById("match-" + hit)?.scrollIntoView({ block: "nearest" });
+    else if (open) document.getElementById("matches")?.scrollTo(0, 0);
   }, [hit, open, query]);
   const rows = (ids: string[]) =>
     ids.map((id) => {
@@ -95,7 +112,7 @@ export function Search({ open, setOpen, select, goLine, recent, favourites, togg
         i = results.indexOf(id),
         saved = favourites.includes(id);
       return (
-        <div key={id} className={"result" + (term && hit === i ? " hit" : "")}>
+        <div key={id} className={"result" + (hit === i ? " hit" : "")}>
           <button id={"match-" + i} onClick={() => choose(id)}>
             <span>
               {term && pos >= 0 ? (
@@ -120,7 +137,7 @@ export function Search({ open, setOpen, select, goLine, recent, favourites, togg
             aria-pressed={saved}
             onClick={() => {
               toggle(id);
-              setHit(0);
+              setHit(-1);
             }}
           >
             <StarIcon className="ic" />
@@ -175,94 +192,115 @@ export function Search({ open, setOpen, select, goLine, recent, favourites, togg
         onChange={(e) => {
           setQuery(e.target.value);
           setOnly(false);
-          setHit(0);
+          setHit(normalizeText(e.target.value) ? 0 : -1);
           setOpen(true);
         }}
         onKeyDown={(e) => {
           if (e.key === "Enter" && results[hit]) choose(results[hit]);
           if ((e.key === "ArrowDown" || e.key === "ArrowUp") && results.length) {
             e.preventDefault();
-            setHit((hit + (e.key === "ArrowDown" ? 1 : -1) + results.length) % results.length);
+            setHit(
+              hit < 0
+                ? e.key === "ArrowDown"
+                  ? 0
+                  : results.length - 1
+                : (hit + (e.key === "ArrowDown" ? 1 : -1) + results.length) % results.length,
+            );
           }
         }}
       />
+      <button
+        className="search-close"
+        onClick={close}
+        tabIndex={open ? 0 : -1}
+        aria-hidden={!open}
+        aria-label="Fechar pesquisa"
+      >
+        <XMarkIcon className="ic" />
+      </button>
       {open && (
-        <>
-          <button onClick={close} aria-label="Fechar pesquisa">
-            <XMarkIcon className="ic" />
-          </button>
-          <div id="matches" aria-label="Estações">
-            {term ? (
-              <>
-                <h3 role="status">
-                  {results.length === 1
-                    ? "1 estação"
-                    : results.length
-                      ? results.length + " estações"
-                      : "Sem resultados"}
-                </h3>
-                {rows(results)}
-                {!results.length && (
-                  <button
-                    className="item"
-                    onClick={() => {
-                      setQuery("");
-                      input.current?.focus();
-                    }}
-                  >
-                    Limpar pesquisa
-                  </button>
-                )}
-              </>
-            ) : (
-              <>
+        <div id="matches" aria-label="Estações">
+          {term ? (
+            <>
+              <h3 role="status">
+                {results.length === 1
+                  ? "1 estação"
+                  : results.length
+                    ? results.length + " estações"
+                    : "Sem resultados"}
+              </h3>
+              {rows(results)}
+              {!results.length && (
                 <button
-                  className="section-title"
+                  className="item"
                   onClick={() => {
-                    setOnly(!only);
-                    setHit(0);
+                    setQuery("");
+                    setHit(-1);
+                    input.current?.focus();
                   }}
                 >
-                  {only && <ArrowLeftIcon className="ic" />}Favoritas
-                  {!only && <ChevronRightIcon className="ic" />}
+                  Limpar pesquisa
                 </button>
-                {favs.length ? rows(favs) : <p>Usa a estrela para guardar uma estação.</p>}
-                {!only && (
-                  <>
-                    {history.length > 0 && (
-                      <>
-                        <h3>Recentes</h3>
-                        {rows(history)}
-                      </>
+              )}
+            </>
+          ) : (
+            <>
+              <button
+                className="section-title"
+                onClick={() => {
+                  setOnly(!only);
+                  setHit(-1);
+                }}
+              >
+                {only && <ArrowLeftIcon className="ic" />}Favoritas
+                {!only && <ChevronRightIcon className="ic" />}
+              </button>
+              {favs.length ? rows(favs) : <p>Usa a estrela para guardar uma estação.</p>}
+              {!only && (
+                <>
+                  {history.length > 0 && (
+                    <>
+                      <h3>Recentes</h3>
+                      {rows(history)}
+                    </>
+                  )}
+                  <h3>Linhas</h3>
+                  <div className="line-links">
+                    {lines.map((l) => (
+                      <button
+                        key={l}
+                        onClick={() => {
+                          close();
+                          goLine(l);
+                        }}
+                        style={color(l)}
+                      >
+                        <i className="bar" />
+                        {LINE_LABEL[l]}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="quick-settings">
+                    {!reducedMotion && (
+                      <button onClick={togglePaused}>
+                        {paused ? "Retomar comboios" : "Pausar comboios"}
+                      </button>
                     )}
-                    <h3>Linhas</h3>
-                    <div className="line-links">
-                      {lines.map((l) => (
-                        <button
-                          key={l}
-                          onClick={() => {
-                            close();
-                            goLine(l);
-                          }}
-                          style={color(l)}
-                        >
-                          <i className="bar" />
-                          {LINE_LABEL[l]}
-                        </button>
-                      ))}
-                    </div>
-                    {!favs.length && !history.length && (
-                      <>
-                        <h3>Estações</h3>
-                        {rows(stations)}
-                      </>
-                    )}
-                  </>
-                )}
-              </>
-            )}
-          </div>
-        </>
+                    <button onClick={toggleTheme}>
+                      {theme === "dark" ? "Modo claro" : "Modo escuro"}
+                    </button>
+                  </div>
+                  {!favs.length && !history.length && (
+                    <>
+                      <h3>Estações</h3>
+                      {rows(stations)}
+                    </>
+                  )}
+                </>
+              )}
+            </>
+          )}
+        </div>
       )}
     </div>
   );
