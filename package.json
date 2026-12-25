@@ -1,6 +1,6 @@
 {
   "name": "metro-live",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "private": true,
   "scripts": {
     "dev": "turbo run dev --parallel",
