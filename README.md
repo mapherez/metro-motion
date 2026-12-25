@@ -9,6 +9,9 @@ O objetivo é reunir num único lugar as previsões de chegada dos comboios, o e
 ## Funcionalidades
 
 - **Mapa interativo da rede** — Visualiza as quatro linhas do Metro de Lisboa e acompanha o movimento estimado dos comboios diretamente no mapa.
+- **Pesquisa e favoritas** — Procura uma estação pelo nome e guarda as que usas mais neste dispositivo.
+- **Se sair agora** — Indica quantos minutos demoras até ao cais para comparar as duas próximas chegadas com um minuto de margem.
+- **Avisos da rede** — Acompanha interrupções e retomas. Acede aos [comunicados](https://www.metrolisboa.pt/institucional/comunicar/comunicados-2/) e ao [X do Metro](https://x.com/metro_lisboa). A leitura automática de cada canal depende da disponibilidade e da [configuração do servidor](DEVELOPMENT.md#interface-e-fontes-de-circulação).
 - **Tempos de chegada em tempo real** — Consulta as previsões de chegada dos próximos comboios, com informação sobre os destinos e sentidos de circulação.
 - **Acompanhamento por linha** — Explora as linhas Azul, Amarela, Verde e Vermelha, com as respetivas estações, previsões de chegada e circulação estimada dos comboios.
 - **Estado da rede** — Consulta as informações de circulação disponibilizadas pelo operador e identifica possíveis perturbações no serviço.

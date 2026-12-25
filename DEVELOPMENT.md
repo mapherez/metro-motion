@@ -70,3 +70,17 @@ in `format-policy.json` next to the formatter; new migration files are formatted
 Generated source must be formatted by its generator. Formatting options are shared
 between Vite+ and the hooks through `format-options.json`. For standalone frontend
 builds this JSON lives inside frontend/web and format-policy.json selects its path.
+
+## Interface e fontes de circulação
+
+A aplicação abre o mapa e as chegadas em simultâneo. A primeira estação sugerida é a Alameda. A pesquisa aceita a tecla `/` e nomes sem acentos. As favoritas, o último ponto de partida, o tema e os minutos até ao cais ficam no dispositivo. As ligações `/?station=AM`, `/station/AM`, `/line/verde?reverse=1` e `/train/:id` abrem a estação, a ficha completa, o sentido inverso e uma viagem específica.
+
+O componente `TrainGlyph` serve o mapa e a lista de cada linha. A largura determina a altura pelo mesmo viewBox de 30 × 18. O elemento exterior define o alvo de toque e a rotação. A posição é uma estimativa derivada dos tempos de espera. A animação usa o mesmo relógio em ambas as vistas.
+
+- O estado do operador é consultado a cada minuto durante o serviço. Expira ao fim de 120 segundos. As previsões expiram após 30 segundos. A retoma requer novas observações para reexibir comboios. A chave Redis com sufixo `:operator` preserva o histórico recente de interrupção e retoma durante 30 minutos, sem prolongar a validade do estado.
+- O cliente usa `/api/stream?catalog=changes`. A primeira mensagem em cada ligação e as alterações do catálogo incluem as estações. As restantes reutilizam o catálogo da própria ligação. O contrato completo de `/api/stream` mantém-se.
+- `/api/notices` separa os canais externos dos tempos de espera. O servidor consulta a [página de comunicados](https://www.metrolisboa.pt/institucional/comunicar/comunicados-2/) quando há pedidos, com uma cache de dez minutos por processo. Guarda temporariamente títulos e ligações de publicações recentes. Se a leitura falhar ou a página mudar de formato, a interface identifica o problema e oferece a ligação oficial.
+- Para ativar a leitura do [X do Metro](https://x.com/metro_lisboa), configura `METRO_X_BEARER_TOKEN` apenas no servidor e define o limite de despesa na conta do fornecedor. A [API do X](https://docs.x.com/x-api/getting-started/pricing) pode ter custos. A aplicação consulta até 20 publicações por pedido com intervalo mínimo de um minuto por processo e usa `since_id` nas atualizações. Sem chave, mantém a ligação externa. Com `METRO_MOCK=1` nenhum dos leitores contacta a rede.
+- Os três canais vêm do mesmo operador. Uma mensagem recente em conflito com a API dá origem a um aviso de confirmação. A classificação automática do texto é conservadora e depende da redação. Os comunicados e pré-avisos não alteram o horário automaticamente. As exceções revistas ficam em `packages/station-data/src/index.ts`, com início, fim e URL da fonte. Atualiza as entradas quando o operador as substituir ou cancelar.
+
+Executa `pnpm test` para validar a ingestão, a partilha do catálogo, as chegadas e as proporções dos símbolos. Para rever o desenho, compara os dois temas no mapa, no detalhe de linha e ao inverter o sentido. Verifica também a leitura com zoom, a pausa, o movimento reduzido e a seleção das estações de correspondência.

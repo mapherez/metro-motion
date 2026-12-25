@@ -1,15 +1,18 @@
 import { useEffect } from "react";
-import { BrowserRouter, Route, Routes, useLocation } from "react-router-dom";
+import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { Snapshot } from "@metro/shared-types";
 import { API_BASE } from "./api";
-import { adaptiveView, saved, useSnapshotStore } from "./state";
+import { saved, useSnapshotStore } from "./state";
 import { ingestSnapshot, startMotionEngine, synchronizeClock } from "./motion-engine";
 import { Shell } from "./Shell";
 import { Home } from "./views/Home";
 import { LineView } from "./views/LineView";
+import { TrainView } from "./views/TrainView";
 import { About } from "./views/About";
+import { Notices } from "./components/Notices";
 import { StationDrawer } from "./components/StationDrawer";
 
+const predictions = Snapshot.omit({ metadata: true });
 function Connection() {
   const theme = useSnapshotStore((s) => s.theme);
   useEffect(() => {
@@ -19,12 +22,8 @@ function Connection() {
   useEffect(() => {
     const stop = startMotionEngine();
     const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-    const layout = matchMedia("(min-width: 1200px) and (pointer: fine)");
     const systemTheme = matchMedia("(prefers-color-scheme: dark)");
     const changeReduced = () => useSnapshotStore.setState({ reducedMotion: reduced.matches });
-    const changeLayout = () => {
-      if (!saved("metro-view")) useSnapshotStore.setState({ view: adaptiveView() });
-    };
     const changeTheme = () => {
       if (!saved("metro-theme"))
         useSnapshotStore.setState({
@@ -32,18 +31,15 @@ function Connection() {
         });
     };
     reduced.addEventListener("change", changeReduced);
-    layout.addEventListener("change", changeLayout);
     systemTheme.addEventListener("change", changeTheme);
     const controller = new AbortController();
     let active = true;
     const requestStart = performance.now();
     void fetch(`${API_BASE}/now`, { signal: controller.signal })
       .then(async (response) => {
-        if (active)
-          synchronizeClock(
-            Number(response.headers.get("X-Server-Time")) +
-              (performance.now() - requestStart) / 2000,
-          );
+        const serverTime = Number(response.headers.get("X-Server-Time"));
+        if (active && serverTime > 0)
+          synchronizeClock(serverTime + (performance.now() - requestStart) / 2000);
         if (response.status === 204) {
           if (active) useSnapshotStore.setState({ loading: false });
           return;
@@ -53,17 +49,26 @@ function Connection() {
         if (active) ingestSnapshot(parsed);
       })
       .catch(() => {
-        if (active)
+        if (active && !useSnapshotStore.getState().snapshot)
           useSnapshotStore.setState({
             loading: false,
             error: "Não foi possível obter os dados. A tentar novamente…",
           });
       });
-    const stream = new EventSource(`${API_BASE}/stream`);
+    const stream = new EventSource(`${API_BASE}/stream?catalog=changes`);
     stream.onopen = () => useSnapshotStore.setState({ connected: true });
+    let catalog: Snapshot["metadata"] | undefined;
     stream.onmessage = (event) => {
       try {
-        ingestSnapshot(Snapshot.parse(JSON.parse(event.data)));
+        const packet = JSON.parse(event.data);
+        if (packet.metadata === undefined) {
+          if (!catalog) throw new Error("Missing initial station catalog");
+          ingestSnapshot({ ...predictions.parse(packet), metadata: catalog });
+        } else {
+          const full = Snapshot.parse(packet);
+          catalog = full.metadata;
+          ingestSnapshot(full);
+        }
       } catch {
         useSnapshotStore.setState({
           error: "Recebemos dados inválidos. A aguardar atualização.",
@@ -73,6 +78,7 @@ function Connection() {
     stream.onerror = () =>
       useSnapshotStore.setState({
         connected: false,
+        loading: false,
         error: "Ligação interrompida. A tentar novamente…",
       });
     return () => {
@@ -81,46 +87,27 @@ function Connection() {
       stream.close();
       stop();
       reduced.removeEventListener("change", changeReduced);
-      layout.removeEventListener("change", changeLayout);
       systemTheme.removeEventListener("change", changeTheme);
     };
   }, []);
   return null;
 }
-function Screens() {
-  const location = useLocation();
-  const state = location.state as {
-    background?: typeof location;
-    drawer?: boolean;
-  } | null;
-  const stationMatch = location.pathname.match(/^\/station\/([^/]+)\/?$/);
-  const background = stationMatch
-    ? (state?.background ?? { ...location, pathname: "/" })
-    : location;
-  return (
-    <>
-      <Routes location={background}>
-        <Route element={<Shell />}>
-          <Route index element={<Home />} />
-          <Route path="line/:id" element={<LineView />} />
-          <Route path="about" element={<About />} />
-          <Route path="*" element={<Home />} />
-        </Route>
-      </Routes>
-      {stationMatch && (
-        <StationDrawer
-          stationId={decodeURIComponent(stationMatch[1])}
-          hasBackground={!!state?.background}
-        />
-      )}
-    </>
-  );
-}
+
 export function App() {
   return (
     <BrowserRouter>
       <Connection />
-      <Screens />
+      <Routes>
+        <Route element={<Shell />}>
+          <Route index element={<Home />} />
+          <Route path="station/:id" element={<StationDrawer />} />
+          <Route path="line/:id" element={<LineView />} />
+          <Route path="train/:id" element={<TrainView />} />
+          <Route path="about" element={<About />} />
+          <Route path="notices/:id?" element={<Notices />} />
+          <Route path="*" element={<Home />} />
+        </Route>
+      </Routes>
     </BrowserRouter>
   );
 }

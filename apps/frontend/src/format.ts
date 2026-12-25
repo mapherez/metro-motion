@@ -6,10 +6,10 @@ export const LINE_LABEL: Record<LineName, string> = {
   vermelha: "Vermelha",
 };
 export const LINE_COLOR: Record<LineName, string> = {
-  azul: "#467DED",
-  amarela: "#FFB83B",
-  verde: "#07AC56",
-  vermelha: "#E7343F",
+  azul: "var(--azul)",
+  verde: "var(--verde)",
+  amarela: "var(--amarela)",
+  vermelha: "var(--vermelha)",
 };
 export function etaText(arrival: StationArrival, now: number) {
   if (arrival.observedAt === undefined || now - arrival.observedAt >= 30) return "—";
@@ -23,6 +23,12 @@ export function etaText(arrival: StationArrival, now: number) {
 }
 export function freshArrivals(arrivals: StationArrival[], now: number) {
   return arrivals
-    .filter((a) => a.observedAt !== undefined && now - a.observedAt < 30)
+    .filter(
+      (a) =>
+        a.observedAt !== undefined &&
+        a.observedAt <= now + 5 &&
+        now - a.observedAt < 30 &&
+        (a.arrivalAt ?? a.observedAt + a.etaSeconds) >= now - 10,
+    )
     .sort((a, b) => (a.arrivalAt ?? Infinity) - (b.arrivalAt ?? Infinity));
 }

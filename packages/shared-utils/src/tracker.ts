@@ -8,7 +8,7 @@ import {
   type MetroRow,
   type Observation,
 } from "./observations.js";
-import { planMotion, sampleMotion, stationary, STALE_SECONDS } from "./motion.js";
+import { planMotion, sampleMotion, STALE_SECONDS } from "./motion.js";
 
 type Pending = { token: string; seenAt: number; count: number };
 type DirectedObservation = Observation & { direction: -1 | 1 };
@@ -57,7 +57,7 @@ export class TrainTracker {
       destinationNames?: Record<string, string>;
       source?: Snapshot["source"];
       serviceOpen?: boolean;
-      statuses?: Partial<Snapshot["lines"]>;
+      statuses?: Partial<Record<LineName, Pick<Snapshot["lines"][LineName], "status">>>;
     } = {},
   ): Snapshot {
     for (const row of data.resposta) {

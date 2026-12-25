@@ -129,3 +129,26 @@ export function neighborForDirection(
     return { next: order[i], prev: order[i - 1] };
   }
 }
+
+// Reviewed exceptions only. Include an explicit UTC offset for each Lisbon
+// boundary. A strike notice alone never changes scheduled service.
+export const serviceExceptions = [
+  {
+    publishedAt: Date.parse("2026-12-21T00:00:00Z") / 1000,
+    closes: Date.parse("2026-12-24T22:00:00Z") / 1000,
+    reopens: Date.parse("2026-12-25T08:00:00Z") / 1000,
+    title: "Natal · Encerra às 22h de dia 24 e reabre às 8h de dia 25",
+    url: "https://www.metrolisboa.pt/2026/12/21/horario-de-natal-nos-dias-24-e-25-de-dezembro/",
+  },
+];
+
+// Dated publications are historical evidence only. They never stop a line.
+export const reviewedNotices = [
+  {
+    publishedAt: Date.parse("2026-12-17T00:00:00Z") / 1000,
+    expiresAt: Date.parse("2027-01-01T00:00:00Z") / 1000,
+    title: "Pré-aviso de greve para 31 de dezembro",
+    url: "https://www.metrolisboa.pt/institucional/2026/12/17/greve-31-de-dezembro/",
+    subject: "31 de dezembro",
+  },
+];

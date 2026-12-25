@@ -1,105 +1,254 @@
-import { Link, NavLink, Outlet } from "react-router-dom";
-import { lineNames } from "@metro/station-data";
-import { LINE_LABEL, LINE_COLOR } from "./format";
-import { useSnapshotStore } from "./state";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Outlet, useLocation, useMatch, useNavigate } from "react-router-dom";
+import { BellIcon, ExclamationTriangleIcon, MoonIcon, SunIcon } from "@heroicons/react/24/outline";
+import { stationById } from "@metro/station-data/stations";
+import { lineOrder } from "@metro/station-data";
+import type { LineName, Train } from "@metro/shared-types";
+import { saved, persist, useSnapshotStore } from "./state";
+import type { Dashboard } from "./shell-context";
+import { LINE_LABEL } from "./format";
+import { board, color, lines, network, time, trainPath } from "./network";
+import { Search } from "./components/Search";
+import { MetroMap } from "./components/MetroMap";
+import { useBulletins } from "./components/Notices";
+import { Scenery } from "./components/Scenery";
+
+const valid = (id?: string | null): id is string =>
+  !!id && Object.prototype.hasOwnProperty.call(stationById, id);
+function read(key: string) {
+  return (saved(key) ?? "").split(",").filter(valid);
+}
 
 export function Shell() {
-  const {
-    snapshot,
-    now,
-    error,
-    loading,
-    connected,
-    theme,
-    toggleTheme,
-    paused,
-    togglePaused,
-    reducedMotion,
-  } = useSnapshotStore();
-  const freshest = snapshot
-    ? Math.max(0, ...Object.values(snapshot.lines).map((l) => l.dataObservedAt ?? 0))
-    : 0;
-  const stale = !freshest || now - freshest >= 30;
-  const closed = snapshot?.serviceOpen === false;
-  const status = closed
-    ? "Serviço encerrado"
-    : loading
-      ? "A ligar…"
-      : stale
-        ? "Sem dados atuais"
-        : connected
-          ? "Atualização em direto"
-          : "A restabelecer ligação";
+  const { snapshot, now, theme, toggleTheme, loading, connected, error } = useSnapshotStore();
+  const sources = useBulletins(),
+    net = network(snapshot, now, sources);
+  const [favourites, setFavourites] = useState(() => read("metro-favourites"));
+  const [recent, setRecent] = useState(() => read("metro-recent"));
+  const [desktop, setDesktop] = useState(() => matchMedia("(min-width:800px)").matches);
+  useEffect(() => {
+    const media = matchMedia("(min-width:800px)");
+    const change = () => {
+      setDesktop(media.matches);
+      setExpanded(false);
+    };
+    media.addEventListener("change", change);
+    return () => media.removeEventListener("change", change);
+  }, []);
+  const [last, setLast] = useState(() => read("metro-station")[0] ?? favourites[0] ?? "AM");
+  const [wide, setWide] = useState(false),
+    [expanded, setExpanded] = useState(false),
+    [search, setSearch] = useState(false);
+  const navigate = useNavigate(),
+    location = useLocation();
+  const line = useMatch("/line/:id")?.params.id?.toLowerCase();
+  const journey = useMatch("/train/:id")?.params.id;
+  const detail = useMatch("/station/:id")?.params.id?.toUpperCase();
+  const notice = useMatch("/notices/:id")?.params.id;
+  const train = journey
+    ? lines.flatMap((l) => net[l].trains).find((t) => t.journeyId === journey)
+    : undefined;
+  const active = lines.find((l) => l === line || l === train?.line || l === notice);
+  const params = new URLSearchParams(location.search);
+  const requested =
+    detail ?? params.get("station")?.toUpperCase() ?? params.get("at")?.toUpperCase();
+  const station = valid(requested) ? requested : last;
+  const focus =
+    train?.to ??
+    (active && !stationById[station].lines.includes(active)
+      ? lineOrder[active][Math.floor(lineOrder[active].length / 2)]
+      : station);
+  const screen = location.pathname.split("/")[1] || "home";
+  const panel = useRef<HTMLElement>(null),
+    content = useRef<HTMLDivElement>(null);
+  const start = useRef(0);
+  const reset = () => {
+    setExpanded(false);
+    setWide(false);
+    setSearch(false);
+  };
+  const go = (url: string) => {
+    reset();
+    if (url !== location.pathname + location.search)
+      void navigate(url, { state: { from: location.pathname + location.search } });
+  };
+  const select = (id: string) => {
+    const list = [id, ...recent.filter((s) => s !== id)].slice(0, 6);
+    persist("metro-recent", list.join(","));
+    setRecent(list);
+    persist("metro-station", id);
+    setLast(id);
+    go("/?station=" + id);
+  };
+  const follow = (t: Train) => go(trainPath(t));
+  const goLine = (id: LineName, direction = 1, at = station) => {
+    const query = new URLSearchParams();
+    if (lineOrder[id].includes(at)) query.set("at", at);
+    if (direction < 0) query.set("reverse", "1");
+    go("/line/" + id + (query.size ? "?" + query : ""));
+  };
+  const back = () => {
+    if (location.state?.from) void navigate(-1);
+    else go("/?station=" + last);
+  };
+  const toggleFavourite = (id = station) => {
+    const next = favourites.includes(id) ? favourites.filter((s) => s !== id) : [...favourites, id];
+    persist("metro-favourites", next.join(","));
+    setFavourites(next);
+  };
+  const state: Dashboard = {
+    net,
+    station,
+    rows: board(net, station),
+    select,
+    follow,
+    favourites,
+    toggleFavourite,
+    back,
+    go,
+    goLine,
+  };
+  const urgent = lines.some((l) => net[l].issue);
+  const connection = loading
+    ? "A ligar…"
+    : error || !connected
+      ? "A religar…"
+      : snapshot?.source === "mock"
+        ? "Simulação"
+        : null;
+  useLayoutEffect(() => {
+    reset();
+    content.current?.scrollTo(0, 0);
+    if (document.activeElement === document.body) panel.current?.focus({ preventScroll: true });
+  }, [location.pathname, station]);
+  useLayoutEffect(() => {
+    const el = panel.current!;
+    const update = () =>
+      el.closest<HTMLElement>("main")?.style.setProperty("--sheet-height", el.offsetHeight + "px");
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    update();
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    function handle(e: KeyboardEvent) {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (search) setSearch(false);
+      else if (wide) setWide(false);
+      else if (expanded) setExpanded(false);
+      else if (screen !== "home") back();
+    }
+    window.addEventListener("keydown", handle);
+    return () => window.removeEventListener("keydown", handle);
+  });
   return (
-    <div className="app-shell">
-      <a href="#main" className="skip-link">
-        Saltar para o conteúdo
+    <main
+      className={[
+        "app",
+        screen,
+        wide ? "wide" : "",
+        expanded ? "expanded" : "",
+        search ? "searching" : "",
+      ].join(" ")}
+    >
+      <a className="skip" href="#panel">
+        Saltar para o painel
       </a>
-      <header className="app-header">
-        <Link to="/" className="brand" aria-label="Metro Lisboa Live — início">
-          <span className="brand-symbol" aria-hidden="true">
-            <i />
-            <i />
-            <i />
-            <i />
-          </span>
-          <span>
-            Metro Lisboa <strong>Live</strong>
-          </span>
-        </Link>
-        <div className="header-tools">
-          <span
-            className={`connection-state ${closed ? "closed" : stale ? "warning" : "live"}`}
-            role="status"
-          >
-            <i aria-hidden="true" />
-            {status}
-          </span>
+      <MetroMap
+        net={net}
+        station={focus}
+        active={active}
+        journey={journey}
+        select={select}
+        follow={follow}
+        goLine={goLine}
+        closeUp={!!detail}
+        wide={wide}
+        toggle={() => {
+          setWide(!wide);
+          setExpanded(false);
+        }}
+        info={() => go("/about")}
+      />
+      <nav className="legend" aria-label="Linhas">
+        {lines.map((l) => (
           <button
-            className="icon-button"
-            onClick={toggleTheme}
-            aria-label={theme === "dark" ? "Ativar tema claro" : "Ativar tema escuro"}
-            title={theme === "dark" ? "Tema claro" : "Tema escuro"}
+            key={l}
+            style={color(l)}
+            aria-label={`Linha ${LINE_LABEL[l]} · ${net[l].label}`}
+            aria-pressed={active === l}
+            onClick={() => (line === l ? back() : goLine(l))}
           >
-            {theme === "dark" ? "☀" : "☾"}
+            <i className="bar" />
+            {LINE_LABEL[l]}
+            {net[l].issue && <ExclamationTriangleIcon className="ic warn" />}
           </button>
-        </div>
-      </header>
-      <nav className="line-nav" aria-label="Linhas do Metro">
-        {lineNames.map((line) => (
-          <NavLink
-            key={line}
-            to={`/line/${line}`}
-            className={({ isActive }) => `line-link ${isActive ? "active" : ""}`}
-            style={{ "--line-color": LINE_COLOR[line] } as React.CSSProperties}
-          >
-            <span className="line-dot" aria-hidden="true" />
-            {LINE_LABEL[line]}
-          </NavLink>
         ))}
-        <Link to="/about" className="about-link">
-          Sobre
-        </Link>
       </nav>
-      {error && (
-        <div className="connection-warning" role="status">
-          {error}
-        </div>
-      )}
-      <main id="main" tabIndex={-1}>
-        <Outlet />
-      </main>
-      <footer className="app-footer">
-        <span>Posições estimadas a partir dos tempos do Metro de Lisboa.</span>
+      <div className="clock">
+        <time aria-label="Hora em Lisboa">{time(now)}</time>
         <button
-          className="text-button"
-          onClick={togglePaused}
-          aria-pressed={paused}
-          disabled={reducedMotion}
+          onClick={toggleTheme}
+          title="Mudar tema"
+          aria-label={theme === "light" ? "Ativar modo escuro" : "Ativar modo claro"}
         >
-          {reducedMotion ? "Movimento reduzido" : paused ? "Retomar animação" : "Pausar animação"}
+          {theme === "light" ? <MoonIcon className="ic" /> : <SunIcon className="ic" />}
         </button>
-      </footer>
-    </div>
+      </div>
+      {connection && (
+        <span className="status" role="status">
+          {connection}
+        </span>
+      )}
+      <aside className="surface" aria-label="Informação da viagem">
+        <header className="head">
+          <Search
+            open={search}
+            setOpen={setSearch}
+            select={select}
+            goLine={goLine}
+            recent={recent}
+            favourites={favourites}
+            toggle={toggleFavourite}
+            home={() => go("/?station=" + last)}
+          />
+          <button
+            className={"bell" + (urgent ? " alert" : "")}
+            onClick={() => (screen === "notices" && !notice ? back() : go("/notices"))}
+            aria-label="Avisos da rede"
+          >
+            <BellIcon className="ic" />
+          </button>
+        </header>
+        <section ref={panel} tabIndex={-1} id="panel" aria-label="Painel">
+          <button
+            className="handle"
+            aria-label={expanded ? "Recolher painel" : "Expandir painel"}
+            aria-expanded={expanded}
+            onPointerDown={(e) => {
+              start.current = e.clientY;
+              e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            onPointerUp={(e) => {
+              const dy = e.clientY - start.current;
+              if (Math.abs(dy) > 18) {
+                if (dy > 0 && !expanded) setWide(true);
+                else setExpanded(dy < 0);
+              }
+            }}
+            onClick={(e) => {
+              if (e.detail === 0 || Math.abs(e.clientY - start.current) <= 18)
+                setExpanded(!expanded);
+            }}
+          />
+          {desktop && screen !== "about" && notice !== "sources" && (
+            <Scenery alameda={(!!detail || screen === "home") && station === "AM"} />
+          )}
+          <div className="content" ref={content}>
+            <Outlet context={state} />
+          </div>
+        </section>
+      </aside>
+    </main>
   );
 }

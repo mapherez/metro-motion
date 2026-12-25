@@ -47,3 +47,29 @@ void test("stream ignores invalid payloads and bounds slow-client buffering", as
   assert.equal(healthy.destroyed, true);
   assert.equal(redis.shared.clients.size, 1);
 });
+
+void test("compact streams refresh metadata on first frame, reconnect and catalog change only", async () => {
+  const redis = new FakeRedis();
+  const stream = new SnapshotStream(redis, "events", logger);
+  await nextTurn();
+  const compact = new Client(),
+    full = new Client(),
+    cold = new Client();
+  const snapshot = toSnapshot([]);
+  stream.add(compact, snapshot, true);
+  stream.add(full, snapshot);
+  stream.add(cold, null, true);
+  await redis.publish("events", JSON.stringify(snapshot));
+  assert.match(compact.frames[0], /"metadata":/);
+  assert.doesNotMatch(compact.frames[1], /"metadata":/);
+  assert.match(compact.frames[1], /"lines":/);
+  assert.match(cold.frames[1], /"metadata":/);
+  assert.match(full.frames[1], /"metadata":/);
+  const updated = { ...snapshot, metadata: snapshot.metadata.slice(1) };
+  await redis.publish("events", JSON.stringify(updated));
+  assert.match(compact.frames[2], /"metadata":/);
+  const reconnect = new Client();
+  stream.add(reconnect, updated, true);
+  assert.match(reconnect.frames[0], /"metadata":/);
+  await stream.close();
+});

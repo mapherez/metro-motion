@@ -1,9 +1,19 @@
 import { readFile } from "node:fs/promises";
 import type { FastifyBaseLogger } from "fastify";
 import { z } from "zod";
-import { TrainTracker, type MetroData } from "@metro/shared-utils";
-import { Snapshot as SnapshotSchema, StationMetadata as MetadataSchema } from "@metro/shared-types";
-import type { Snapshot, StationMetadata } from "@metro/shared-types";
+import {
+  TrainTracker,
+  circulation,
+  emptySnapshot,
+  observations,
+  type MetroData,
+} from "@metro/shared-utils";
+import {
+  OperatorStatus,
+  Snapshot as SnapshotSchema,
+  StationMetadata as MetadataSchema,
+} from "@metro/shared-types";
+import type { Snapshot, StationMetadata, LineName, Line } from "@metro/shared-types";
 import { lineNames, destinos } from "@metro/station-data";
 import { stationMetadata } from "@metro/station-data/metadata";
 import type { Config } from "./config.js";
@@ -40,11 +50,15 @@ export class Ingestor {
   private nextGlobalCheck = 0;
   private nextMetadata = 0;
   private nextStatus = 0;
+  private firstStatus = true;
   private metadata: StationMetadata[] = stationMetadata;
   private destinationNames = Object.fromEntries(
     Object.entries(destinos).flatMap(([id, d]) => (d ? [[id, d.name]] : [])),
   );
-  private statuses: Partial<Snapshot["lines"]> = {};
+  private statuses: Partial<Record<LineName, Pick<Line, "status">>> = {};
+  private writes = Promise.resolve();
+  private partialRetryAt = 0;
+  private missing = new Set<LineName>();
   constructor(
     private config: Config,
     private redis: RedisClient,
@@ -76,13 +90,26 @@ export class Ingestor {
         this.pending = this.loop();
       }, next);
   }
-  private async publish(snapshot: Snapshot) {
+  // A status update can arrive while a prediction is being written. Keep the
+  // Redis value and event order identical even on a slow connection.
+  private publish(snapshot: Snapshot) {
+    this.lastSnapshot = snapshot;
+    const write = this.writes.then(() => this.writeSnapshot(snapshot));
+    this.writes = write.catch(() => {});
+    return write;
+  }
+  private async writeSnapshot(snapshot: Snapshot) {
     const payload = JSON.stringify(snapshot);
     await this.redis.set(
       this.config.redis.snapshotKey,
       payload,
       "EX",
-      this.config.redis.ttlSeconds,
+      snapshot.serviceOpen
+        ? Math.max(
+            this.config.redis.ttlSeconds,
+            Math.ceil((this.config.pollIntervalMs + this.backoffMs) / 1000) + 8,
+          )
+        : this.config.redis.ttlSeconds,
     );
     await this.redis.publish(this.config.redis.channel, payload);
   }
@@ -165,35 +192,96 @@ export class Ingestor {
         })(),
       );
     }
-    if (now >= this.nextStatus) {
-      this.nextStatus = now + 60;
-      tasks.push(
-        (async () => {
-          try {
-            const { resposta } = z
-              .object({ resposta: z.record(z.string()) })
-              .parse(await this.request("estadoLinha/todos"));
-            for (const line of lineNames)
-              this.statuses[line] = {
-                ...this.lastSnapshot?.lines[line],
-                status: {
-                  message:
-                    resposta[line]?.trim() === "Ok"
-                      ? "Circulação normal"
-                      : resposta[line]?.trim() || "Estado indisponível",
-                  summary: resposta[`${line}_curta`] || "unknown",
-                  type: resposta[`tipo_msg_${statusSuffix[line]}`] || "",
-                  observedAt: now,
-                },
-              } as Snapshot["lines"][typeof line];
-          } catch {
-            this.log.warn("Operator status unavailable; retaining original status timestamp");
-          }
-        })(),
-      );
-    }
+    if (now >= this.nextStatus) tasks.push(this.refreshStatus(now));
     await Promise.all(tasks);
   }
+
+  private async refreshStatus(now: number) {
+    this.nextStatus = now + 60;
+    const historyKey = this.config.redis.snapshotKey + ":operator";
+    if (this.firstStatus) {
+      this.firstStatus = false;
+      try {
+        const cached = await this.redis.get(historyKey);
+        if (cached) {
+          const history = z.record(z.object({ status: OperatorStatus })).parse(JSON.parse(cached));
+          for (const line of lineNames) {
+            const entry = history[line];
+            const at = entry?.status.observedAt;
+            if (at != null && at <= now && now - at < 120) this.statuses[line] = entry;
+          }
+        }
+      } catch {
+        this.log.warn("Previous operator status unavailable");
+      }
+    }
+    try {
+      const { resposta } = z
+        .object({
+          codigo: z.union([z.number(), z.string()]).optional(),
+          resposta: z.record(z.union([z.string(), z.number(), z.null()])),
+        })
+        .refine((d) => d.codigo === undefined || String(d.codigo) === "200")
+        .parse(await this.request("estadoLinha/todos"));
+      const updated: LineName[] = [];
+      for (const line of lineNames) {
+        const raw = resposta[line];
+        if (typeof raw !== "string" || !raw.trim()) continue;
+        const message = /^ok$/i.test(raw.trim()) ? "Circulação normal" : raw.trim();
+        const previous = this.statuses[line]?.status;
+        const state = circulation(message);
+        const interrupted = state === "stopped" || state === "partial";
+        const recent = previous?.observedAt != null && now - previous.observedAt < 120;
+        const interruptedAt =
+          recent && previous.interruptedAt && !previous.resumedAt
+            ? previous.interruptedAt
+            : undefined;
+        const resumedAt =
+          state === "normal" && recent ? (interruptedAt ? now : previous.resumedAt) : undefined;
+        this.statuses[line] = {
+          status: {
+            message,
+            summary: String(resposta[`${line}_curta`] || "unknown"),
+            type: String(resposta[`tipo_msg_${statusSuffix[line]}`] ?? ""),
+            observedAt: now,
+            interruptedAt: interrupted
+              ? (interruptedAt ?? now)
+              : resumedAt
+                ? previous?.interruptedAt
+                : undefined,
+            resumedAt,
+          },
+        };
+        updated.push(line);
+      }
+      if (!updated.length) throw new Error("Missing line status");
+      const current = this.lastSnapshot ?? emptySnapshot(this.now());
+      const lines = { ...current.lines };
+      for (const line of updated) lines[line] = { ...lines[line], ...this.statuses[line] };
+      await this.publish({
+        ...current,
+        lines,
+        serviceOpen: true,
+        metadata: this.metadata,
+        receivedAt: this.now(),
+      });
+      await this.redis.set(historyKey, JSON.stringify(this.statuses), "EX", 1800);
+    } catch {
+      this.log.warn("Operator status unavailable; retaining original status timestamp");
+    }
+  }
+
+  private async fetchLines(requested: LineName[]) {
+    const responses = await Promise.allSettled(
+      requested.map((line) =>
+        this.request(`tempoEspera/Linha/${lineLabels[line]}`).then((data) =>
+          MetroResponse.parse(data),
+        ),
+      ),
+    );
+    return responses.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+  }
+
   private async arrivals(now: number): Promise<{ data: MetroData; source: Snapshot["source"] }> {
     if (this.config.mock) {
       if (!this.replay)
@@ -206,9 +294,20 @@ export class Ingestor {
     }
     if (!this.fallback || now >= this.nextGlobalCheck) {
       const data = MetroResponse.parse(await this.request("tempoEspera/Estacao/todos"));
-      if (data.resposta.length) {
+      const covered = new Set(observations(data, this.now()).map((o) => o.line));
+      if (covered.size) {
         this.emptyCount = 0;
         this.fallback = false;
+        // A missing line need not be an outage. Probe only repeated gaps
+        // and cap the extra load on the operator.
+        const gaps = lineNames.filter((line) => !covered.has(line));
+        const retry = gaps.filter((line) => this.missing.has(line));
+        this.missing = new Set(gaps);
+        if (retry.length && now >= this.partialRetryAt) {
+          this.partialRetryAt = now + 15;
+          const extra = await this.fetchLines(retry);
+          data.resposta.push(...extra.flatMap((d) => d.resposta));
+        }
         return { data, source: "global" };
       }
       this.emptyCount++;
@@ -216,14 +315,7 @@ export class Ingestor {
       this.fallback = true;
       this.nextGlobalCheck = now + 60;
     }
-    const responses = await Promise.allSettled(
-      lineNames.map((line) =>
-        this.request(`tempoEspera/Linha/${lineLabels[line]}`).then((data) =>
-          MetroResponse.parse(data),
-        ),
-      ),
-    );
-    const successful = responses.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+    const successful = await this.fetchLines(lineNames);
     if (!successful.length) throw new Error("All line endpoints unavailable");
     return {
       data: { resposta: successful.flatMap((d) => d.resposta) },
@@ -235,6 +327,9 @@ export class Ingestor {
     const status = computeServiceStatus(new Date(now * 1000));
     if (!this.config.mock && !status.open) {
       this.tracker.reset();
+      this.statuses = {};
+      this.nextStatus = 0;
+      this.missing.clear();
       this.emptyCount = 0;
       this.fallback = false;
       this.lastSnapshot = this.tracker.update({ resposta: [] }, now, {
@@ -250,8 +345,9 @@ export class Ingestor {
       this.backoffMs = 0;
       return Math.max(100, Math.min(status.msUntilOpen, this.config.redis.ttlSeconds * 500));
     }
+    const ancillary = this.ancillary(now);
     try {
-      const [arrivals] = await Promise.all([this.arrivals(now), this.ancillary(now)]);
+      const arrivals = await this.arrivals(now);
       this.lastSnapshot = SnapshotSchema.parse(
         this.tracker.update(arrivals.data, this.now(), {
           metadata: this.metadata,
@@ -279,6 +375,7 @@ export class Ingestor {
         }
       }
     }
+    await ancillary;
     return Math.max(
       100,
       this.config.pollIntervalMs + this.backoffMs + Math.floor(Math.random() * 200) - 100,

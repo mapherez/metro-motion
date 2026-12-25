@@ -4,7 +4,7 @@ import { mkdtemp, writeFile, rm, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { buildServer } from "../dist/server.js";
-import { toSnapshot, buildStationEtaSnapshot } from "@metro/shared-utils";
+import { toSnapshot } from "@metro/shared-utils";
 import { FakeRedis, settings, nextTurn } from "./helpers.mjs";
 
 void test("HTTP snapshots, line ETAs, invalid cache data and dependency readiness", async (t) => {

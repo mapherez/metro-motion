@@ -1,25 +1,19 @@
-import { createContext, useContext } from "react";
-import type { Snapshot } from "@metro/shared-types";
+import { useOutletContext } from "react-router-dom";
+import type { Network, Row } from "./network";
+import type { Train } from "@metro/shared-types";
 
-export type ThemeMode = "dark" | "light";
-
-export type ShellContextValue = {
-  theme: ThemeMode;
-  setTheme: (mode: ThemeMode) => void;
-  toggleTheme: () => void;
-  snapshot: Snapshot | null;
-  serviceOpen: boolean | null;
-  sinceText: string;
-  loading: boolean;
-  error: string | null;
+export type Dashboard = {
+  net: Network;
+  station: string;
+  rows: Row[];
+  select: (id: string) => void;
+  follow: (train: Train) => void;
+  favourites: string[];
+  toggleFavourite: (id?: string) => void;
+  go: (path: string) => void;
+  goLine: (line: Train["line"], direction?: number, at?: string) => void;
+  back: () => void;
 };
-
-export const ShellContext = createContext<ShellContextValue | null>(null);
-
-export function useShellContext(): ShellContextValue {
-  const ctx = useContext(ShellContext);
-  if (!ctx) {
-    throw new Error("ShellContext is missing. Wrap components with ShellContext.Provider.");
-  }
-  return ctx;
+export function useDashboard() {
+  return useOutletContext<Dashboard>();
 }

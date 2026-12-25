@@ -33,6 +33,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     production: env.NODE_ENV === "production",
     port: positiveInt("PORT", 8080, 65535),
     metroApi: { base: url("METRO_API_BASE", base, ["https:"]), key },
+    xToken: env.METRO_X_BEARER_TOKEN?.trim() || "",
     mock,
     mockFile: env.METRO_MOCK_FILE || path.join(repoRoot, "tools/assets/mock-sequence.json"),
     pollIntervalMs: positiveInt("POLL_INTERVAL_MS", 2000, 3600000),

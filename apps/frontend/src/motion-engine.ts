@@ -16,8 +16,19 @@ export const motionKey = (train: Train) => `${train.line}:${train.id}`;
 export const motionNow = () => clockAt + (performance.now() - clockMono) / 1000;
 export function synchronizeClock(serverAt: number) {
   if (!Number.isFinite(serverAt) || serverAt <= 0) return;
+  const skew = serverAt - motionNow();
   clockAt = serverAt;
   clockMono = performance.now();
+  // SSE can win the race with /now. If the device clock was ahead, a local
+  // fade-in timestamp can then be hours in the future. Rebase the existing
+  // tracks once on the synchronized clock, retaining their server timings.
+  if (Math.abs(skew) > 0.8 && tracks.size) {
+    const snapshot = useSnapshotStore.getState().snapshot;
+    frozen.clear();
+    signatures.clear();
+    tracks.clear();
+    if (snapshot) ingestSnapshot(snapshot);
+  }
   draw();
 }
 
@@ -29,7 +40,12 @@ export function renderedMotion(train: Train, at = motionNow()): MotionSample {
     return at >= train.validUntil ? { ...sample, velocity: 0, phase: "stale" } : sample;
   }
   const sample = sampleMotion(tracks.get(key) ?? train, at);
-  if (paused || reducedMotion) frozen.set(key, sample);
+  if (paused || reducedMotion) {
+    // Freezing an initial fade at opacity zero would hide a newly observed
+    // train indefinitely. A paused or reduced-motion marker is a still.
+    if (train.retiringAt === undefined && at < train.validUntil) sample.opacity = 1;
+    frozen.set(key, sample);
+  }
   return sample;
 }
 export function ingestSnapshot(snapshot: Snapshot) {
@@ -48,6 +64,7 @@ export function ingestSnapshot(snapshot: Snapshot) {
       if (!previous || previous.journeyId !== train.journeyId) {
         // A server fade may have finished in transit. Start the visible fade
         // when this browser actually receives the new/reconfirmed journey.
+        frozen.delete(key);
         next = { ...train, appearedAt: now };
       } else if (train.retiringAt !== undefined) {
         // Fade the trajectory that was being displayed, preserving its local

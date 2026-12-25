@@ -14,6 +14,7 @@ services:
       REDIS_URL: redis://redis:6379
       METRO_API_BASE: ${METRO_API_BASE:-https://api.metrolisboa.pt:8243/estadoServicoML/1.0.1/}
       METRO_API_KEY: ${METRO_API_KEY:-}
+      METRO_X_BEARER_TOKEN: ${METRO_X_BEARER_TOKEN:-}
       METRO_MOCK: ${METRO_MOCK:-0}
       METRO_MOCK_FILE: /app/fixtures/metro.json
       POLL_INTERVAL_MS: ${POLL_INTERVAL_MS:-2000}

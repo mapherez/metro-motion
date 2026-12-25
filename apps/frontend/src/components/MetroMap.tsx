@@ -1,262 +1,387 @@
-import { useLayoutEffect, useRef, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
-import { lineNames, lineOrder } from "@metro/station-data";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
+import { map as leafletMap, point, type Map as LeafletMap } from "leaflet";
+import "leaflet/dist/leaflet.css";
+import {
+  ArrowsPointingInIcon,
+  ArrowsPointingOutIcon,
+  InformationCircleIcon,
+  MinusIcon,
+  PlusIcon,
+  ViewfinderCircleIcon,
+} from "@heroicons/react/24/outline";
+import { PauseIcon, PlayIcon } from "@heroicons/react/20/solid";
 import { stationById } from "@metro/station-data/stations";
-import { linePaths, viewBox } from "@metro/station-data/geometry";
+import { lineOrder } from "@metro/station-data";
 import type { LineName, Train } from "@metro/shared-types";
-import { LINE_COLOR, LINE_LABEL } from "../format";
+import { geometry, points, major, origin, rail, type Point } from "../diagram";
+import { lines, nameOf, color, type Network } from "../network";
+import { LINE_LABEL } from "../format";
 import { useSnapshotStore } from "../state";
-import { renderedMotion, subscribeMotion } from "../motion-engine";
+import { CityLayer, loadStreets } from "./CityLayer";
+import { MapTrains } from "./MapTrains";
 
-type Geometry = { path: SVGPathElement; length: number; anchors: number[] };
-function MapTrain({
-  train,
-  geometry,
-  select,
-}: {
-  train: Train;
-  geometry?: Geometry;
-  select: () => void;
-}) {
-  const ref = useRef<SVGGElement>(null);
-  useLayoutEffect(
-    () =>
-      subscribeMotion((at) => {
-        if (!ref.current || !geometry) return;
-        const sample = renderedMotion(train, at),
-          p = Math.max(0, Math.min(geometry.anchors.length - 1, sample.position));
-        const index = Math.floor(p),
-          end = Math.min(index + 1, geometry.anchors.length - 1);
-        const s =
-          geometry.anchors[index] + (geometry.anchors[end] - geometry.anchors[index]) * (p - index);
-        const point = geometry.path.getPointAtLength(s),
-          a = geometry.path.getPointAtLength(Math.max(0, s - 2)),
-          b = geometry.path.getPointAtLength(Math.min(geometry.length, s + 2));
-        const forward =
-          (geometry.anchors[end] - geometry.anchors[Math.max(0, index - Number(end === index))]) *
-            train.direction >=
-          0;
-        const angle = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI + (forward ? 0 : 180);
-        ref.current.setAttribute("transform", `translate(${point.x},${point.y}) rotate(${angle})`);
-        ref.current.style.opacity = String(sample.opacity);
-        ref.current.dataset.phase = sample.phase;
-      }),
-    [train, geometry],
-  );
-  return (
-    <g
-      ref={ref}
-      className="map-train"
-      role="button"
-      tabIndex={0}
-      aria-label={`Comboio ${train.id}, linha ${LINE_LABEL[train.line]}, sentido ${train.dest}. Posição estimada.`}
-      onClick={select}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          select();
-        }
-      }}
-    >
-      <rect
-        className="train-focus"
-        x={-22}
-        y={-22}
-        width={44}
-        height={44}
-        rx={8}
-        fill="transparent"
-      />
-      <rect
-        x={-10}
-        y={-6}
-        width={20}
-        height={12}
-        rx={4}
-        fill={LINE_COLOR[train.line]}
-        stroke="#111"
-        strokeWidth={1}
-      />
-      <rect x={-5.5} y={-3} width={3.5} height={6} rx={1} fill="#fff" />
-      <rect x={-1} y={-3} width={3.5} height={6} rx={1} fill="#fff" />
-      <circle cx={10} cy={0} r={1.4} fill="#fff" stroke="#111" strokeWidth={1} />
-    </g>
-  );
+type Props = {
+  net: Network;
+  active?: LineName;
+  station: string;
+  journey?: string;
+  closeUp: boolean;
+  select: (id: string) => void;
+  follow: (t: Train) => void;
+  goLine: (l: LineName) => void;
+  info: () => void;
+  wide: boolean;
+  toggle: () => void;
+};
+type View = { scale: number; x: number; y: number; mobile: boolean };
+const base = point(origin[0] * 256, origin[1] * 256);
+const pixels = (zoom: number) => 0.256 * 2 ** (zoom - 12);
+function frame(map: LeafletMap, station: string, closeUp: boolean, wide: boolean) {
+  const { x: w, y: h } = map.getSize(),
+    mobile = w < 800;
+  const panel = document.querySelector<HTMLElement>("#panel")?.getBoundingClientRect();
+  const left = wide || mobile ? 0 : (panel?.right ?? 0);
+  const bottom = mobile && !wide ? Math.max(h * 0.28, panel?.top ?? h) : h;
+  const top = mobile ? 65 : 70;
+  const area = bottom - top - (mobile ? 48 : 53);
+  const near = !wide && (closeUp || (mobile && area < 240));
+  const [x, y] = near ? points[station] : [758, 1064];
+  const scale = near
+    ? mobile
+      ? Math.max(0.82, Math.min(1.38, area / 205))
+      : 1.42
+    : Math.min((w - left - (mobile ? 48 : 136)) / 1416, (area - (mobile ? 25 : 62)) / 1270);
+  const zoom = Math.min(16, Math.max(11, 12 + Math.log2(Math.max(0.12, scale) / 0.256)));
+  const offset = point(-left / 2, h / 2 - top - area * (near && mobile ? 0.6 : 0.5));
+  const center = base
+    .multiplyBy(2 ** (zoom - 12))
+    .add(point(x, y).multiplyBy(pixels(zoom)))
+    .add(offset);
+  map.setView(map.unproject(center, zoom), zoom, { animate: false });
 }
-export function MetroMap() {
-  const svgRef = useRef<SVGSVGElement>(null);
-  const [geometry, setGeometry] = useState<Partial<Record<LineName, Geometry>>>({});
-  const [selected, setSelected] = useState<string | null>(null);
-  const snapshot = useSnapshotStore((s) => s.snapshot),
-    now = useSnapshotStore((s) => s.now);
-  const navigate = useNavigate(),
-    location = useLocation();
+
+function activate(e: KeyboardEvent, action: () => void) {
+  if (e.key === "Enter" || e.key === " ") {
+    e.preventDefault();
+    action();
+  }
+}
+const track = lines.flatMap((l) =>
+  Array.from({ length: (lineOrder[l].length - 1) * 8 }, (_, i) => rail(l)(i / 8)),
+);
+const short: Record<string, string> = {
+  MP: "Marquês",
+  BC: "Baixa",
+  CG: "C. Grande",
+  SS: "S. Sebastião",
+  SP: "S. Apolónia",
+};
+function labelLayout(station: string, k: number, mobile: boolean, active?: LineName) {
+  const used: { x: number; y: number; w: number; h: number }[] = [];
+  const order = new Set([
+    station,
+    ...major,
+    ...(active ? lineOrder[active] : []),
+    "AE",
+    "OL",
+    "LU",
+    "CU",
+    "JZ",
+    "PO",
+    "CP",
+    "BV",
+    "AR",
+    "MO",
+    "AL",
+    ...Object.keys(points),
+  ]);
+  return Array.from(order).flatMap((id) => {
+    const selected = id === station,
+      main = major.includes(id);
+    if (
+      !selected &&
+      !main &&
+      k < (mobile ? 0.41 : 0.68) &&
+      !(k > 0.48 && ["AE", "JZ", "LU", "BV", "AL", "PO", "AR", "OL", "CP"].includes(id))
+    )
+      return [];
+    if (!selected && !main && active && !stationById[id].lines.includes(active) && k < 0.8)
+      return [];
+    const text = (k < 0.44 && short[id]) || nameOf(id);
+    const font = selected ? (mobile ? 12.5 : 15) : main ? (mobile ? 11 : 14.5) : mobile ? 11.5 : 13;
+    const [a, b] = points[id],
+      cx = a * k,
+      cy = b * k;
+    const w = text.length * font * 0.55 + (selected ? 16 : 4),
+      h = font + (selected ? 10 : 4);
+    const gap = mobile ? 8 : 12;
+    const offsets = [
+      [gap, -h - gap],
+      [-gap - w, -h - gap],
+      [gap, -h / 2],
+      [-gap - w, -h / 2],
+      [-w / 2, gap],
+      [-w / 2, -h - gap],
+      [gap, gap],
+      [-gap - w, gap],
+    ];
+    const options =
+      id === "RB"
+        ? [6, 4, 0, 2]
+        : id === "OR"
+          ? [3, 7, 1, 5]
+          : selected
+            ? [0, 1, 6, 7, 2, 3]
+            : ["RB", "AP", "OD", "RA", "SA", "MP", "SS", "BC", "TE", "JZ"].includes(id)
+              ? [3, 5, 4, 2, 1, 0, 7, 6]
+              : [2, 3, 4, 5, 0, 1, 6, 7];
+    const choices = options
+      .map((i) => ({ x: cx + offsets[i][0], y: cy + offsets[i][1], w, h }))
+      .filter(
+        (r) =>
+          !used.some(
+            (s) =>
+              r.x < s.x + s.w + 4 && r.x + w + 4 > s.x && r.y < s.y + s.h + 4 && r.y + h + 4 > s.y,
+          ),
+      );
+    const rect =
+      choices.find(
+        (r) =>
+          !track.some(
+            (p) =>
+              p.x * k > r.x - 5 &&
+              p.x * k < r.x + w + 5 &&
+              p.y * k > r.y - 5 &&
+              p.y * k < r.y + h + 5,
+          ),
+      ) ?? (selected ? choices[0] : undefined);
+    if (!rect) return [];
+    used.push(rect);
+    return [{ id, text, selected, main, font, ...rect }];
+  });
+}
+
+export function MetroMap({
+  net,
+  active,
+  station,
+  journey,
+  select,
+  follow,
+  goLine,
+  info,
+  wide,
+  toggle,
+  closeUp,
+}: Props) {
+  const node = useRef<HTMLDivElement>(null);
+  const [map, setMap] = useState<LeafletMap>();
+  const [view, setView] = useState<View>();
+  const [failed, setFailed] = useState(false);
+  const { theme, paused, togglePaused, reducedMotion } = useSnapshotStore();
+  const focus = station in points ? station : "AM";
   useLayoutEffect(() => {
-    const svg = svgRef.current;
-    if (!svg) return;
-    const next: Partial<Record<LineName, Geometry>> = {};
-    for (const line of lineNames) {
-      const path = svg.querySelector(`#${linePaths[line].id}`) as SVGPathElement;
-      const length = path.getTotalLength();
-      const anchors = lineOrder[line].map((id) => {
-        const station = stationById[id];
-        let best = 0,
-          distance = Infinity;
-        for (let i = 0; i <= 800; i++) {
-          const s = (length * i) / 800,
-            p = path.getPointAtLength(s),
-            d = (p.x - (station.cx ?? 0)) ** 2 + (p.y - (station.cy ?? 0)) ** 2;
-          if (d < distance) {
-            best = s;
-            distance = d;
-          }
-        }
-        return best;
-      });
-      next[line] = { path, length, anchors };
-    }
-    setGeometry(next);
+    const instance = leafletMap(node.current!, {
+      zoomControl: false,
+      attributionControl: false,
+      zoomAnimation: false,
+      fadeAnimation: false,
+      zoomSnap: 0,
+      zoomDelta: 0.5,
+      minZoom: 11,
+      maxZoom: 16,
+      keyboard: true,
+      worldCopyJump: false,
+    });
+    const update = () => {
+      const z = instance.getZoom(),
+        o = base.multiplyBy(2 ** (z - 12)).subtract(instance.getPixelOrigin());
+      setView({ x: o.x, y: o.y, scale: pixels(z), mobile: instance.getSize().x < 800 });
+    };
+    instance.on("viewreset zoomend", update);
+    instance.on("dragend", () =>
+      instance.panInsideBounds(
+        [
+          [38.52, -9.57],
+          [39, -8.85],
+        ],
+        { animate: false },
+      ),
+    );
+    setMap(instance);
+    return () => {
+      instance.off("viewreset zoomend", update);
+      instance.remove();
+    };
   }, []);
-  const trains = snapshot ? lineNames.flatMap((line) => snapshot.lines[line].trains) : [];
-  const chosen = trains.find((t) => `${t.line}:${t.id}` === selected);
+  useEffect(() => {
+    if (!map) return;
+    let alive = true,
+      layer: CityLayer | undefined;
+    void loadStreets()
+      .then((data) => {
+        if (alive) layer = new CityLayer(data, theme).addTo(map);
+      })
+      .catch(() => {
+        if (alive) setFailed(true);
+      });
+    return () => {
+      alive = false;
+      layer?.remove();
+    };
+  }, [map, theme]);
+  useLayoutEffect(() => {
+    if (!map) return;
+    const update = () => {
+      map.invalidateSize({ pan: false });
+      frame(map, focus, closeUp || (!!active && map.getSize().x < 800), wide);
+    };
+    const observer = new ResizeObserver(() => {
+      if (panel?.getBoundingClientRect().height || wide) update();
+    });
+    observer.observe(node.current!);
+    const panel = document.querySelector("#panel");
+    if (panel) observer.observe(panel);
+    update();
+    return () => observer.disconnect();
+  }, [map, focus, closeUp, wide, active]);
+  const k = view?.scale ?? 1,
+    mobile = view?.mobile ?? false;
+  const labels = useMemo(() => labelLayout(focus, k, mobile, active), [focus, k, mobile, active]);
+  const size = (mobile ? (k < 0.38 ? 15.5 : 24) : Math.min(29, Math.max(19, k * 40))) / k;
+  const trains = lines.flatMap((l) => net[l].trains);
+  const controls = [
+    [
+      wide ? "Mostrar painel" : "Só mapa",
+      wide ? ArrowsPointingInIcon : ArrowsPointingOutIcon,
+      toggle,
+    ],
+    ...(!reducedMotion
+      ? [
+          [
+            paused ? "Retomar comboios" : "Pausar comboios",
+            paused ? PlayIcon : PauseIcon,
+            togglePaused,
+          ] as const,
+        ]
+      : []),
+    ["Ampliar", PlusIcon, () => map?.zoomIn()],
+    ["Reduzir", MinusIcon, () => map?.zoomOut()],
+    ["Repor mapa", ViewfinderCircleIcon, () => map && frame(map, focus, closeUp, wide)],
+  ] as const;
   return (
-    <section className="map-panel" aria-label="Mapa geral da rede">
-      <div className="map-scroll">
-        <svg
-          ref={svgRef}
-          viewBox={`0 0 ${viewBox.width} ${viewBox.height}`}
-          role="group"
-          aria-label="Mapa do Metro de Lisboa — selecione uma estação"
-          className="metro-map"
-        >
-          {(["azul", "vermelha", "amarela", "verde"] as LineName[]).map((line) => {
-            const definition = linePaths[line];
-            return definition.kind === "stroke" ? (
-              <path
-                key={line}
-                id={definition.id}
-                d={definition.d}
-                stroke={LINE_COLOR[line]}
-                strokeWidth={8}
-                fill="none"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                pointerEvents="none"
-              />
-            ) : (
-              <path
-                key={line}
-                id={definition.id}
-                d={definition.d}
-                fill={LINE_COLOR[line]}
-                pointerEvents="none"
-              />
-            );
-          })}
-          {lineNames.map((line) => (
-            <g key={line}>
-              {lineOrder[line].map((id) => {
-                const station = stationById[id];
-                const open = () =>
-                  navigate(`/station/${id}`, {
-                    state: { background: location },
-                  });
-                return (
-                  <g
-                    key={`${line}:${id}`}
-                    className="map-station"
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`${station.name}, abrir detalhes da estação`}
-                    onClick={open}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        open();
-                      }
-                    }}
-                  >
-                    <circle
-                      className="station-hit"
-                      cx={station.cx}
-                      cy={station.cy}
-                      r={16}
-                      fill="transparent"
-                    />
-                    <circle
-                      cx={station.cx}
-                      cy={station.cy}
-                      r={5}
-                      fill="#fff"
-                      stroke={LINE_COLOR[line]}
-                      strokeWidth={4}
-                    />
-                    <text
-                      x={station.labelX ?? (station.cx ?? 0) + 8}
-                      y={station.labelY ?? (station.cy ?? 0) - 8}
-                      textAnchor={station.labelAnchor ?? "start"}
-                      fontSize={10}
-                      fill="var(--metro-label)"
-                    >
-                      {(station.labelLines ?? [station.name]).map((text, index) => (
-                        <tspan
-                          key={index}
-                          x={station.labelX ?? (station.cx ?? 0) + 8}
-                          dy={index === 0 ? 0 : 12}
-                        >
-                          {text}
-                        </tspan>
-                      ))}
-                    </text>
-                  </g>
-                );
-              })}
-            </g>
-          ))}
-          <g id="train-layer">
-            {trains.map((train) => (
-              <MapTrain
-                key={train.journeyId}
-                train={train}
-                geometry={geometry[train.line]}
-                select={() => setSelected(`${train.line}:${train.id}`)}
-              />
-            ))}
-          </g>
-        </svg>
-      </div>
-      <div className="map-caption">
-        <span>
-          <i className="estimated-dot" aria-hidden="true" />
-          Posições estimadas · selecione uma estação para ver detalhes
-        </span>
-        <span>{trains.filter((t) => now < t.validUntil).length} comboios acompanhados</span>
-      </div>
-      {chosen && (
-        <div className="train-info" role="status">
-          <div>
-            <strong>
-              Comboio {chosen.id} · Linha {LINE_LABEL[chosen.line]}
-            </strong>
-            <span>
-              Sentido {chosen.dest} · próxima estação: {stationById[chosen.to]?.name ?? chosen.to}
-            </span>
-            <span>
-              {now >= chosen.validUntil
-                ? "Dados desatualizados"
-                : `Chegada prevista em ${Math.max(0, Math.ceil(chosen.arrivalAt - now))} s`}{" "}
-              · posição estimada
-            </span>
-          </div>
-          <button
-            className="icon-button"
-            onClick={() => setSelected(null)}
-            aria-label="Fechar informação do comboio"
+    <>
+      <div ref={node} className="city" role="region" aria-label="Mapa interativo de Lisboa" />
+      {map &&
+        view &&
+        createPortal(
+          <svg
+            className="network"
+            style={{ left: view.x, top: view.y }}
+            width={1600 * k}
+            height={1800 * k}
+            viewBox="0 0 1600 1800"
+            data-active={active}
           >
-            ×
+            {lines.map((l) => (
+              <g key={l} style={color(l)} opacity={active && active !== l ? 0.43 : 1}>
+                <path
+                  d={geometry[l]}
+                  stroke={net[l].blocked ? "var(--inactive)" : "var(--color)"}
+                  strokeWidth={(mobile ? 3.7 : 5.2) / k}
+                  strokeDasharray={net[l].blocked ? `${9 / k} ${9 / k}` : undefined}
+                  fill="none"
+                  strokeLinecap="round"
+                />
+                <path
+                  d={geometry[l]}
+                  stroke="transparent"
+                  strokeWidth={17 / k}
+                  fill="none"
+                  className="hit-line"
+                  aria-label={"Linha " + LINE_LABEL[l]}
+                  onClick={() => goLine(l)}
+                />
+              </g>
+            ))}
+            {Object.entries(points).map(([id, [x, y]]) => {
+              const big = stationById[id].lines.length > 1 || id === focus;
+              const r = (big ? (mobile ? 5 : 7) : mobile ? 2.75 : 4) / k;
+              return (
+                <g
+                  className="pin"
+                  key={id}
+                  role="button"
+                  aria-label={nameOf(id)}
+                  tabIndex={0}
+                  transform={`translate(${x} ${y})`}
+                  onClick={() => select(id)}
+                  onKeyDown={(e) => activate(e, () => select(id))}
+                >
+                  <circle
+                    r={r}
+                    fill="var(--stop)"
+                    stroke="var(--rim)"
+                    strokeWidth={(big ? 2.3 : 1.3) / k}
+                  />
+                  {big && <circle r={r * 0.45} fill="var(--rim)" />}
+                  <circle r={(mobile ? 10 : 9) / k} fill="transparent" />
+                </g>
+              );
+            })}
+            <g transform={`scale(${1 / k})`}>
+              {labels.map(({ x, y, w, h, selected, id, text, font, main }) => (
+                <g
+                  className={selected ? "label chosen" : "label"}
+                  key={id}
+                  onClick={() => select(id)}
+                  aria-hidden="true"
+                >
+                  {selected && <rect x={x} y={y} width={w} height={h} rx={6} />}
+                  <text
+                    x={x + w / 2}
+                    y={y + h / 2 + font * 0.35}
+                    textAnchor="middle"
+                    fontWeight={selected ? 690 : main ? 610 : 500}
+                    fontSize={font}
+                  >
+                    {text}
+                  </text>
+                </g>
+              ))}
+            </g>
+            <MapTrains trains={trains} size={size} journey={journey} follow={follow} />
+          </svg>,
+          map.getPanes().overlayPane,
+        )}
+      <div className="map-tools">
+        {controls.map(([label, Icon, action]) => (
+          <button key={label} aria-label={label} title={label} onClick={action}>
+            <Icon className="ic" />
           </button>
-        </div>
-      )}
-    </section>
+        ))}
+      </div>
+      <div className="attribution">
+        <button onClick={info}>
+          <InformationCircleIcon className="ic" />
+          Posições estimadas
+        </button>
+        <span>
+          {failed ? "Fundo indisponível · " : null}
+          <a href="https://openfreemap.org/" target="_blank" rel="noreferrer">
+            OpenFreeMap
+          </a>{" "}
+          ·{" "}
+          <a href="https://openmaptiles.org/" target="_blank" rel="noreferrer">
+            © OpenMapTiles
+          </a>{" "}
+          ·{" "}
+          <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
+            © OpenStreetMap
+          </a>
+        </span>
+      </div>
+    </>
   );
 }

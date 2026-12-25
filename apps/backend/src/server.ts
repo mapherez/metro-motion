@@ -1,3 +1,4 @@
+import { bulletinReader } from "./bulletins.js";
 import Fastify from "fastify";
 import fastifyStatic from "@fastify/static";
 import path from "node:path";
@@ -35,6 +36,11 @@ export function buildServer(
       return reply.code(503).send({ ok: false });
     }
   });
+
+  const readBulletins = bulletinReader(config);
+  app.get("/api/notices", async (_req, reply) =>
+    reply.header("Cache-Control", "no-store").send(await readBulletins()),
+  );
 
   app.get("/api/now", async (_req, reply) => {
     reply.header("X-Server-Time", String(Date.now() / 1000));
@@ -104,8 +110,8 @@ export function buildServer(
     });
   });
 
-  app.get("/api/stream", async (_req, reply) => {
-    let snapshot: unknown = null;
+  app.get<{ Querystring: { catalog?: string } }>("/api/stream", async (req, reply) => {
+    let snapshot: Snapshot | null = null;
     try {
       await redis.ping();
       if (!stream.ready) return reply.code(503).send({ error: "SSE unavailable" });
@@ -122,7 +128,7 @@ export function buildServer(
       Connection: "keep-alive",
       "X-Accel-Buffering": "no",
     });
-    stream.add(reply.raw, snapshot);
+    stream.add(reply.raw, snapshot, req.query.catalog === "changes");
   });
 
   if (existsSync(indexPath)) {

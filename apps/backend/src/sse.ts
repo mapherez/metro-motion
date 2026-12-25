@@ -5,6 +5,9 @@ import type { RedisClient } from "./redis.js";
 import { closeRedis } from "./redis.js";
 
 export class SnapshotStream {
+  // Opt-in clients get a full catalog at connection time and after each
+  // catalog change. Each prediction frame is still independently replaceable.
+  private catalogs = new WeakMap<ServerResponse, string | null>();
   private clients = new Set<ServerResponse>();
   private blocked = new Set<ServerResponse>();
   private subscriber: RedisClient;
@@ -82,13 +85,27 @@ export class SnapshotStream {
     if (channel !== this.channel) return;
     try {
       const snapshot = Snapshot.parse(JSON.parse(raw));
-      this.broadcast(`data: ${JSON.stringify(snapshot)}\n\n`);
+      const full = `data: ${JSON.stringify(snapshot)}\n\n`;
+      const { metadata, ...predictions } = snapshot;
+      const catalog = JSON.stringify(metadata);
+      let compact: string | undefined;
+      for (const client of this.clients) {
+        if (!this.catalogs.has(client)) {
+          this.write(client, full);
+          continue;
+        }
+        const changed = this.catalogs.get(client) !== catalog;
+        this.catalogs.set(client, catalog);
+        if (!changed) compact ??= `data: ${JSON.stringify(predictions)}\n\n`;
+        this.write(client, changed ? full : compact!);
+      }
     } catch {
       this.log.warn("Ignoring invalid snapshot on Redis channel");
     }
   };
 
-  add(client: ServerResponse, snapshot: unknown) {
+  add(client: ServerResponse, snapshot: Snapshot | null, changesOnly = false) {
+    if (changesOnly) this.catalogs.set(client, snapshot ? JSON.stringify(snapshot.metadata) : null);
     this.clients.add(client);
     const remove = () => {
       this.clients.delete(client);

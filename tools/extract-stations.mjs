@@ -1,7 +1,6 @@
 // One-off extractor: reads apps/frontend/src/assets/map.svg and writes
 // packages/station-data/src/station-positions.ts with cx/cy and label coords.
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
-import path from "node:path";
 
 const CANDIDATES = ["tools/assets/map.svg", "apps/frontend/src/assets/map.svg"];
 const SRC = CANDIDATES.find((p) => existsSync(p));

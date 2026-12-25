@@ -1,34 +1,53 @@
+import { ArrowLeftIcon, ChevronRightIcon, MoonIcon, SunIcon } from "@heroicons/react/24/outline";
+import { useDashboard } from "../shell-context";
+import { useSnapshotStore } from "../state";
+import { TrainGlyph } from "../components/TrainGlyph";
 export function About() {
+  const { go, back } = useDashboard(),
+    { theme, toggleTheme } = useSnapshotStore();
   return (
-    <article className="about-view">
-      <p className="eyebrow">Sobre o projeto</p>
-      <h1>Uma forma simples de acompanhar o Metro.</h1>
+    <article>
+      <div className="title">
+        <button aria-label="Voltar" onClick={back}>
+          <ArrowLeftIcon className="ic" />
+        </button>
+        <h1>Sobre os dados</h1>
+      </div>
+      <h2>Onde está o comboio?</h2>
       <p>
-        Metro Lisboa Live reúne as previsões de chegada e o estado de circulação das quatro linhas
-        do Metro de Lisboa.
+        Estimamos a posição a partir das previsões do Metro de Lisboa. O trajeto entre estações é
+        aproximado. A seta indica o sentido da viagem.
       </p>
+      <div className="sample">
+        <TrainGlyph size={32} line="verde" />
+        Sentido Cais do Sodré
+      </div>
+      <h2>Quando chega?</h2>
       <p>
-        As posições dos comboios no mapa e na lista de estações são estimativas calculadas a partir
-        dos tempos de chegada. Não representam posições medidas por GPS. A animação para quando
-        deixa de haver observações atuais.
+        Os tempos estão em minutos e segundos. Toca num tempo associado a um comboio para o seguir.
+        A pausa só afeta o movimento. Os tempos expiram após 30 segundos sem atualização.
       </p>
+      <h2>E se as fontes divergirem?</h2>
       <p>
-        O mapa da rede mantém o desenho e as cores oficiais. As previsões e mensagens de circulação
-        são fornecidas pelo Metropolitano de Lisboa; este é um projeto independente.
+        Mostramos o que o Metro publicou em cada canal, em hora de Lisboa. Suspendemos as previsões
+        da linha em conflito até haver confirmação. Um traço indica que falta uma previsão válida.
       </p>
+      <button className="item" onClick={() => go("/notices/sources")}>
+        Fontes e atualização
+        <ChevronRightIcon className="ic" />
+      </button>
+      <button className="item" onClick={toggleTheme}>
+        Ativar modo {theme === "light" ? "escuro" : "claro"}
+        {theme === "light" ? <MoonIcon className="ic" /> : <SunIcon className="ic" />}
+      </button>
       <p>
-        A localização das estações usa{" "}
-        <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
-          OpenStreetMap
-        </a>
-        . Os horários correspondem à exploração normal; consulte os avisos do operador em caso de
-        greve ou perturbação.
+        Metro Motion · Projeto independente
+        <br />
+        As favoritas e as recentes ficam neste dispositivo.
       </p>
-      <p>
-        <a href="https://www.metrolisboa.pt/" target="_blank" rel="noreferrer">
-          Consultar o site oficial do Metro ↗
-        </a>
-      </p>
+      <a className="external" href="https://www.metrolisboa.pt/" target="_blank" rel="noreferrer">
+        Site oficial do Metro ↗
+      </a>
     </article>
   );
 }

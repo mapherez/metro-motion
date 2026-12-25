@@ -153,3 +153,26 @@ void test("an incompatible server correction fades the displayed trajectory with
   engine.ingestSnapshot(tracker.update({ resposta: [incompatible] }, epoch + 6));
   close(engine.renderedMotion(train()).opacity, 0);
 });
+
+void test("pause and reduced motion never freeze a newly observed train at zero opacity", () => {
+  for (const key of ["paused", "reducedMotion"]) {
+    store.setState({ paused: false, reducedMotion: false, [key]: true });
+    const tracker = new TrainTracker();
+    engine.ingestSnapshot(tracker.update({ resposta: [row(0, 75)] }, epoch));
+    const first = engine.renderedMotion(train(), epoch);
+    assert.equal(first.opacity, 1);
+    assert.equal(engine.renderedMotion(train(), epoch + 5).position, first.position);
+    engine.ingestSnapshot(new TrainTracker().update({ resposta: [] }, epoch));
+  }
+});
+
+void test("a stream frame received before clock sync cannot leave glyphs invisible", () => {
+  engine.synchronizeClock(epoch + 3600);
+  const snapshot = new TrainTracker().update({ resposta: [row(0, 75)] }, epoch);
+  engine.ingestSnapshot(snapshot);
+  engine.synchronizeClock(epoch);
+  elapsed = 1;
+  const visible = engine.renderedMotion(train());
+  assert.equal(visible.opacity, 1);
+  assert.notEqual(visible.phase, "stale");
+});

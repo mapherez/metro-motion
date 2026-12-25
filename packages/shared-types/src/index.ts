@@ -49,7 +49,28 @@ export const StationEta = z.object({
   stationId: z.string(),
   arrivals: z.array(StationArrival),
 });
+export const Notice = z.object({
+  line: LineNameEnum.optional(),
+  title: z.string().max(512),
+  publishedAt: z.number(),
+  url: z
+    .string()
+    .url()
+    .regex(/^https:\/\/(www\.metrolisboa\.pt\/|x\.com\/metro_lisboa\/status\/)/),
+});
+export type Notice = z.infer<typeof Notice>;
+const Channel = z.object({
+  enabled: z.boolean(),
+  checkedAt: z.number().nullable(),
+  available: z.boolean(),
+  items: z.array(Notice),
+});
+export const Bulletins = z.object({ metro: Channel, x: Channel });
+export type Bulletins = z.infer<typeof Bulletins>;
+
 export const OperatorStatus = z.object({
+  interruptedAt: z.number().optional(),
+  resumedAt: z.number().optional(),
   message: z.string(),
   summary: z.string(),
   type: z.string(),
