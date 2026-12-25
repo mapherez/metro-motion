@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { map as leafletMap, point, type Map as LeafletMap } from "leaflet";
+import { CRS, latLngBounds, map as leafletMap, point, type Map as LeafletMap } from "leaflet";
 import "leaflet/dist/leaflet.css";
 import {
   ArrowsPointingOutIcon,
@@ -19,13 +19,21 @@ import { LINE_LABEL } from "../format";
 import { useSnapshotStore } from "../state";
 import { CityLayer, loadStreets } from "./CityLayer";
 import { MapTrains } from "./MapTrains";
+import { city, minimumZoom } from "../camera";
+import { useTrainCamera } from "./useTrainCamera";
+
+const cityBounds = latLngBounds(
+  CRS.EPSG3857.pointToLatLng(point(city.west * 256, city.north * 256), 12),
+  CRS.EPSG3857.pointToLatLng(point(city.east * 256, city.south * 256), 12),
+);
 
 type Props = {
   net: Network;
   active?: LineName;
   station?: string;
   resetKey: number;
-  keepCamera: boolean;
+  tracked?: Train;
+  followRequest: number;
   dismiss: () => void;
   journey?: string;
   closeUp: boolean;
@@ -169,7 +177,8 @@ export function MetroMap({
   active,
   station,
   resetKey,
-  keepCamera,
+  tracked,
+  followRequest,
   dismiss,
   journey,
   select,
@@ -193,7 +202,7 @@ export function MetroMap({
   const rendered = useRef<View>();
   const onEmpty = useRef(dismiss);
   const dragged = useRef(false);
-  const previousReset = useRef(resetKey);
+  const previous = useRef({ resetKey, panelKey });
   useLayoutEffect(() => {
     onEmpty.current = dismiss;
   });
@@ -209,11 +218,17 @@ export function MetroMap({
       fadeAnimation: false,
       zoomSnap: 0,
       zoomDelta: 0.5,
-      minZoom: 11,
+      maxBounds: cityBounds,
+      maxBoundsViscosity: 1,
+      bounceAtZoomLimits: false,
+      trackResize: false,
       maxZoom: 16,
       keyboard: true,
       worldCopyJump: false,
     });
+    // Leaflet adds the class that makes the container fill the viewport.
+    const size = instance.getSize();
+    instance.setMinZoom(minimumZoom(size.x, size.y));
     const update = () => {
       const z = instance.getZoom(),
         o = base.multiplyBy(2 ** (z - 12)).subtract(instance.getPixelOrigin());
@@ -230,6 +245,17 @@ export function MetroMap({
       svg.style.transform = `translate3d(${p.x - v.x}px, ${p.y - v.y}px, 0) scale(${pixels(zoom) / v.scale})`;
     };
     instance.on("zoom", projectOverlay);
+    // Leaflet normally bounces back after a pinch. Clamp both the live gesture
+    // and its final projection before Leaflet starts that corrective pan.
+    const constrain = () => {
+      instance.panInsideBounds(cityBounds, { animate: false });
+    };
+    instance.on("viewprereset", () => {
+      instance.once("move", constrain);
+    });
+    instance.on("move", (event) => {
+      if ("pinch" in event) constrain();
+    });
     instance.on("viewreset zoomend", update);
     instance.on("click", (event) => {
       const target = event.originalEvent.target;
@@ -240,15 +266,6 @@ export function MetroMap({
     instance.on("dragstart", () => {
       dragged.current = true;
     });
-    instance.on("dragend", () =>
-      instance.panInsideBounds(
-        [
-          [38.52, -9.57],
-          [39, -8.85],
-        ],
-        { animate: false },
-      ),
-    );
     setMap(instance);
     return () => {
       instance.off("zoom", projectOverlay);
@@ -274,25 +291,28 @@ export function MetroMap({
   }, [map, theme]);
   useLayoutEffect(() => {
     if (!map) return;
-    const refit = () => {
-      map.invalidateSize({ pan: false });
+    const openingLine = panelKey.startsWith("/line/") && previous.current.panelKey !== panelKey;
+    // Selecting a station, opening a train or dismissing the panel never refits the map.
+    if (!rendered.current || previous.current.resetKey !== resetKey || openingLine)
       frame(map, center, closeUp || (!!active && map.getSize().x < 800), wide);
-    };
-    if (!keepCamera || previousReset.current !== resetKey || !rendered.current) refit();
-    previousReset.current = resetKey;
-    // A sheet animation is not a map resize. Do not steal a pan or pinch.
-    let width = node.current!.clientWidth,
-      height = node.current!.clientHeight;
-    const observer = new ResizeObserver(([entry]) => {
-      const rect = entry.contentRect;
-      if (Math.round(rect.width) === width && Math.round(rect.height) === height) return;
-      width = Math.round(rect.width);
-      height = Math.round(rect.height);
-      refit();
+    previous.current = { resetKey, panelKey };
+  }, [map, center, panelKey, closeUp, wide, active, resetKey]);
+  useLayoutEffect(() => {
+    if (!map) return;
+    const observer = new ResizeObserver(() => {
+      const { clientWidth: w, clientHeight: h } = map.getContainer();
+      if (!w || !h) return;
+      const size = map.getSize();
+      if (size.x === w && size.y === h) return;
+      map.invalidateSize();
+      map.setMinZoom(minimumZoom(w, h));
+      map.panInsideBounds(cityBounds, { animate: false });
+      setView((v) => v && { ...v, mobile: w < 800 });
     });
-    observer.observe(node.current!);
+    observer.observe(map.getContainer());
     return () => observer.disconnect();
-  }, [map, center, panelKey, closeUp, wide, active, keepCamera, resetKey]);
+  }, [map]);
+  useTrainCamera(map, tracked, followRequest);
   const k = view?.scale ?? 1,
     mobile = view?.mobile ?? false;
   const labels = useMemo(() => labelLayout(focus, k, mobile, active), [focus, k, mobile, active]);

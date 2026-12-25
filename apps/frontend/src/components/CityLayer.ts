@@ -35,7 +35,7 @@ export class CityLayer extends GridLayer {
     private data: Tile[],
     private theme: Theme,
   ) {
-    super({ noWrap: true, keepBuffer: 1, updateWhenIdle: true });
+    super({ noWrap: true, keepBuffer: 1, updateWhenIdle: false });
   }
   createTile(coords: Coords) {
     const canvas = document.createElement("canvas"),

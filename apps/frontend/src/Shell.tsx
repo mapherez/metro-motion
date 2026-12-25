@@ -75,7 +75,7 @@ export function Shell() {
   const overview = (refit = true) => {
     reset();
     if (refit) setHomeVersion((v) => v + 1);
-    if (!wide) void navigate("/", { replace: true, state: { keepCamera: !refit } });
+    if (!wide) void navigate("/", { replace: true });
   };
   const dismiss = () => overview(false);
   const toggleSheet = useSheet(
@@ -94,7 +94,11 @@ export function Shell() {
     setLast(id);
     go("/?station=" + id);
   };
-  const follow = (t: Train) => go(trainPath(t));
+  const [followRequest, setFollowRequest] = useState(0);
+  const follow = (t: Train) => {
+    if (journey === t.journeyId) setFollowRequest((n) => n + 1);
+    go(trainPath(t));
+  };
   const goLine = (id: LineName, direction = 1, at?: string) => {
     const query = new URLSearchParams();
     if (valid(at) && stationById[at].lines.includes(id)) query.set("at", at);
@@ -175,10 +179,11 @@ export function Shell() {
         station={focus}
         panelKey={location.pathname}
         resetKey={homeVersion}
-        keepCamera={wide && !!location.state?.keepCamera}
         dismiss={dismiss}
         active={active}
         journey={journey}
+        tracked={!desktop && train?.retiringAt === undefined ? train : undefined}
+        followRequest={followRequest}
         select={select}
         follow={follow}
         goLine={goLine}

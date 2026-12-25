@@ -18,6 +18,9 @@ function Connection() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.style.colorScheme = theme;
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute("content", theme === "light" ? "#fbfbf9" : "#0e131c");
   }, [theme]);
   useEffect(() => {
     const stop = startMotionEngine();

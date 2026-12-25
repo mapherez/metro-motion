@@ -71,9 +71,17 @@ Generated source must be formatted by its generator. Formatting options are shar
 between Vite+ and the hooks through `format-options.json`. For standalone frontend
 builds this JSON lives inside frontend/web and format-policy.json selects its path.
 
+## Instalar no iPhone
+
+Abre a origem HTTPS no Safari e escolhe **Partilhar → Adicionar ao ecrã principal**. Mantém **Abrir como aplicação web** ativo, se a opção aparecer. O manifesto abre o mapa em `/` numa janela própria. O ícone do iPhone é `apps/frontend/public/apple-touch-icon.png` (180 × 180), exportado de `src/assets/mark.svg` com fundo opaco.
+
+O servidor lê o HTML ao iniciar. Ao publicar, substitui a imagem da aplicação e recria o contentor. O browser revalida o HTML a cada novo carregamento e recebe as referências aos ficheiros da versão publicada. Uma sessão suspensa pode continuar a executar a versão anterior até ser recarregada. A aplicação requer rede e não usa um service worker para guardar mapas ou previsões offline.
+
 ## Interface e fontes de circulação
 
 A aplicação abre em modo de mapa completo, sem seleção. O logótipo e «Rede» repõem o enquadramento inicial. Um toque no fundo ou um arrasto para fechar o painel mantém o enquadramento atual. O gesto de zoom transforma a camada da rede a cada atualização do Leaflet e a posição das etiquetas é recalculada no fim. A pesquisa aceita a tecla `/` e nomes sem acentos. As favoritas, as recentes e o tema ficam no dispositivo. As ligações `/?station=AM`, `/station/AM`, `/line/verde?reverse=1` e `/train/:id` abrem a estação, a ficha completa, o sentido inverso e uma viagem específica.
+
+Selecionar uma estação preserva a posição e o zoom. No desktop, selecionar um comboio também mantém o enquadramento. No telemóvel, a câmara segue a posição estimada entre a pesquisa e o painel. Arrastar ou fazer zoom interrompe o seguimento até novo toque no comboio. Os limites de deslocação e o zoom mínimo seguem as quadrículas de `lisboa.bin`. Se mudares a cobertura da cartografia, atualiza `city` em `apps/frontend/src/camera.ts` e executa `pnpm test:presentation`.
 
 O componente `TrainGlyph` serve o mapa e a lista de cada linha. A largura determina a altura pelo mesmo viewBox de 32 × 16. O elemento exterior define o alvo de toque e a rotação. A posição é uma estimativa derivada dos tempos de espera. A animação usa o mesmo relógio em ambas as vistas.
 
